@@ -39,3 +39,4 @@ params = { kind = "native", name = "cosmic-frontier", date = "2026-12-11" }
 [identity]
 agent = "agent-cosmic-frontier"
 github = ["contents=write", "pull_requests=write", "issues=write", "workflows=write", "actions=write"]
+docker = true

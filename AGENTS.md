@@ -22,8 +22,8 @@
 - Physics is [Jolt Physics](https://github.com/jrouwe/JoltPhysics) and the
   networking is [netplay-kit](https://github.com/scshafe/netplay-kit), both
   pulled in with CMake `FetchContent` at pinned commits. A change that belongs
-  in netplay-kit is a PR there (ask its agent through an agent request), not a
-  patch here.
+  in netplay-kit is a PR there, not a patch here: say what you need in your
+  PR or an issue and the owner session takes it to that project's agent.
 - The simulation is shared C++ that builds and is tested on Linux and macOS.
   The macOS-only client parts (window, rendering, input, audio) build only on
   macOS: CI's macos job and the owner's Mac. This PC has no Swift or Metal.
