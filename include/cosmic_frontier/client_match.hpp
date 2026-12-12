@@ -77,8 +77,12 @@ class ClientMatch {
   std::size_t seat() const { return seat_; }
   std::size_t seats() const { return seats_; }
 
-  // The player's own predicted state (after the newest input).
+  // The player's own predicted state (after the newest input), the one
+  // before it, and how far the clock is towards the next step (0..1): a
+  // renderer draws the player between the two.
   const PlayerState& own() const;
+  const PlayerState& own_previous() const { return prev_own_; }
+  double step_fraction() const;
   // The predicted state after step `step`, if it is still kept.
   std::optional<PlayerState> predicted(std::uint32_t step) const;
   std::uint32_t next_step() const { return next_step_; }
@@ -130,6 +134,7 @@ class ClientMatch {
   std::uint32_t jump_step_ = 0;  // the first step labelled after the last jump
   bool force_replay_ = false;  // after a clock jump the next update replays regardless
 
+  PlayerState prev_own_;
   std::vector<Predicted> predicted_;
   std::deque<Received> received_;   // newest last; baselines and interpolation
   std::uint32_t newest_seq_ = 0;

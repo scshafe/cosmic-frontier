@@ -8,6 +8,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include <npk/transport/client.hpp>
@@ -18,6 +20,10 @@
 #include "cosmic_frontier/server_match.hpp"
 
 namespace cosmic_frontier {
+
+// "host:port", "[v6]:port" or "name:port" to an address (names through the
+// system resolver, first answer).
+std::optional<npk::transport::Address> resolve_host_port(const std::string& host_port);
 
 class ServerHost {
  public:
@@ -59,7 +65,9 @@ class ClientHost {
   void update(Micros now, const ClientMatch::Sampler& sample);
 
   ClientMatch& match() { return match_; }
+  const ClientMatch& match() const { return match_; }
   npk::transport::Client& transport() { return client_; }
+  const npk::transport::Client& transport() const { return client_; }
 
  private:
   npk::transport::Client client_;

@@ -549,6 +549,17 @@ How they are measured:
    The owner session deploys the server image to the PC's tailnet node and two
    Macs walk around together. (I need the deploy and a node from the owner
    session here.)
+   **App built** (waiting for the deploy): `cosmic_frontier::client`, the
+   client without a window, built and tested on Linux (the camera and its
+   matrices, the meshes, the level as boxes, mouse look that turns at once
+   every frame, keys to inputs, drawing one's own player smoothly between
+   steps, and a test where two clients join a server, see each other and
+   walk); and `app/macos`, the AppKit window and the Metal renderer around
+   it (one pipeline, one light, fog, instanced boxes and capsules; a dark
+   visor shows where a player faces). The app asks for the server and the
+   match token and remembers them. `CosmicFrontier --check` renders one
+   frame off screen and checks it is not blank; CI's macOS job builds the app
+   and runs that. No one has seen it on a screen yet: this PC has no Mac.
 4. **Shooting.** The hitscan rifle, health, the server's rewind check, hit
    markers, death and respawn, simple sounds, crosshair. Bots aim and shoot.
 5. **A match with a score.** Free-for-all to 15 or 10 minutes, scoreboard,

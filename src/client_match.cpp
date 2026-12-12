@@ -62,6 +62,7 @@ void ClientMatch::welcome(std::span<const std::uint8_t> data) {
   world_ = std::make_unique<World>(level_, seats_);
   for (std::size_t s = 0; s < seats_; ++s)
     if (s != seat_) world_->set_active(s, false);
+  prev_own_ = world_->player(seat_);
   // A first guess; the server's input_lead corrects it within a few updates.
   next_step_ = w->next_step + static_cast<std::uint32_t>(config_.target_lead) + 2;
   state_ = State::Playing;
@@ -77,6 +78,8 @@ std::optional<PlayerState> ClientMatch::predicted(std::uint32_t step) const {
   if (!p) return std::nullopt;
   return player_from_own(p->after, p->input.yaw, p->input.pitch);
 }
+
+double ClientMatch::step_fraction() const { return std::clamp(step_accum_ / kStepMicros, 0.0, 1.0); }
 
 const PlayerState& ClientMatch::own() const {
   static const PlayerState none;
@@ -207,6 +210,7 @@ std::vector<std::vector<std::uint8_t>> ClientMatch::advance(Micros now, const Sa
     step_accum_ -= kStepMicros;
     ++steps;
     const Input in = sample(world_->player(seat_));
+    prev_own_ = world_->player(seat_);
     world_->step_player(seat_, in);
     Predicted& q = slot(next_step_);
     q = {next_step_, in, own_state(world_->player(seat_)), true};
