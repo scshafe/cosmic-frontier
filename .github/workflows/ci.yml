@@ -39,3 +39,8 @@ jobs:
       - name: Verify (dev.toml [verify] command)
         run: |
           ./scripts/verify
+      # docs/design.md, "Efficiency budgets": the numbers in every run's summary.
+      - name: Efficiency numbers
+        if: runner.os == 'Linux'
+        run: |
+          { echo '### cf_loadtest against bench/baseline.json'; echo '```'; ./scripts/bench; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

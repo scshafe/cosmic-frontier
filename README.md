@@ -4,8 +4,9 @@ A 3D first-person shooter played online with friends: a macOS client and a
 Linux game server, on custom C++ technology, with bandwidth and server work
 per player kept small so the player count can grow.
 
-It is early: the design is accepted and milestone 1 (players walking in a
-box level, headless, on Jolt Physics) is built. No network or window yet.
+It is early: the design is accepted; players walk in a box level on Jolt
+Physics, and the netcode (prediction, delta-coded updates, interpolation) runs
+headless on netplay-kit's transport with bots. No window yet.
 
 - Brief: [docs/brief.md](docs/brief.md). Design: [docs/design.md](docs/design.md).
 - Planned on [netplay-kit](https://github.com/scshafe/netplay-kit) (the
@@ -16,7 +17,7 @@ box level, headless, on Jolt Physics) is built. No network or window yet.
 
 ```sh
 ./scripts/verify      # configure, build and run the tests (CMake + CTest)
-./build/cf_step_bench 8 64   # server time per step for 8 and 64 bots
+./scripts/bench       # bytes per player and server time per step, 8 and 64 bots, against bench/baseline.json
 ```
 
 ## License

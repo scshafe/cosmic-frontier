@@ -1,0 +1,73 @@
+#pragma once
+
+// The matches on netplay-kit's transport: a ServerHost runs a ServerMatch on
+// an npk Server, a ClientHost runs a ClientMatch on an npk Client. Both talk
+// to a Link, so the same code runs over UDP (the server and bot executables)
+// and over netplay-kit's simulated network (tests and cf_loadtest). Time is
+// always passed in.
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include <npk/transport/client.hpp>
+#include <npk/transport/link.hpp>
+#include <npk/transport/server.hpp>
+
+#include "cosmic_frontier/client_match.hpp"
+#include "cosmic_frontier/server_match.hpp"
+
+namespace cosmic_frontier {
+
+class ServerHost {
+ public:
+  ServerHost(npk::transport::Link& link, const Level& level, const ServerMatchConfig& match,
+             const npk::transport::ServerConfig& transport = {});
+
+  // Reads what arrived, runs the steps that are due (at most 5 at once, so a
+  // stalled host catches up without a long freeze), sends, and flushes.
+  void update(Micros now);
+
+  // When the next step is due, for a host that sleeps between updates.
+  Micros next_step_at() const;
+
+  ServerMatch& match() { return match_; }
+  npk::transport::Server& transport() { return server_; }
+  // Wall-clock time of each step's work (the match step, its updates and
+  // their sending), in microseconds, if recording was turned on.
+  void record_step_times(bool on) { record_ = on; }
+  std::vector<double>& step_times() { return step_times_; }
+
+ private:
+  void flush_match();
+
+  npk::transport::Server server_;
+  ServerMatch match_;
+  bool started_ = false;
+  Micros start_ = 0;
+  std::uint64_t steps_done_ = 0;
+  bool record_ = false;
+  std::vector<double> step_times_;
+};
+
+class ClientHost {
+ public:
+  ClientHost(npk::transport::Link& link, const npk::transport::Address& server, const Level& level,
+             const Token& token, const npk::transport::ClientConfig& transport = {},
+             const ClientMatchConfig& match = {});
+
+  void update(Micros now, const ClientMatch::Sampler& sample);
+
+  ClientMatch& match() { return match_; }
+  npk::transport::Client& transport() { return client_; }
+
+ private:
+  npk::transport::Client client_;
+  ClientMatch match_;
+  Token token_;
+  bool connecting_ = false;
+  bool said_hello_ = false;
+  Micros last_update_ = 0;
+};
+
+}  // namespace cosmic_frontier

@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/Jolt.cmake)
+include(cmake/NetplayKit.cmake)
 
 # The simulation follows Jolt's rules for cross-platform determinism
 # (docs/design.md, "Physics"): precise floating point, no contraction.
@@ -21,7 +22,12 @@ add_library(cosmic_frontier_core
   src/input.cpp
   src/level.cpp
   src/world.cpp
-  src/bot.cpp)
+  src/bot.cpp
+  src/net/bits.cpp
+  src/net/delta.cpp
+  src/protocol.cpp
+  src/server_match.cpp
+  src/client_match.cpp)
 add_library(cosmic_frontier::cosmic_frontier_core ALIAS cosmic_frontier_core)
 target_include_directories(cosmic_frontier_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -32,11 +38,18 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+# The matches on netplay-kit's transport (server, bots, load test).
+add_library(cosmic_frontier_host src/host.cpp)
+target_link_libraries(cosmic_frontier_host PUBLIC cosmic_frontier_core npk_transport)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(cosmic_frontier_host PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
   set(CF_LEVELS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/levels")
   set(CF_GOLDEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")
-  foreach(name smoke input level movement determinism bot)
+  foreach(name smoke input level movement determinism bot net protocol netcode)
     add_executable(cf_${name}_test tests/${name}_test.cpp)
     target_link_libraries(cf_${name}_test PRIVATE cosmic_frontier::cosmic_frontier_core)
     target_compile_options(cf_${name}_test PRIVATE ${CF_FP_FLAGS})
@@ -47,6 +60,15 @@ if(BUILD_TESTING)
       CF_LEVELS_DIR="${CF_LEVELS_DIR}" CF_GOLDEN_DIR="${CF_GOLDEN_DIR}")
     add_test(NAME cf_${name} COMMAND cf_${name}_test)
   endforeach()
+
+  add_executable(cf_loadtest tests/loadtest.cpp)
+  target_link_libraries(cf_loadtest PRIVATE cosmic_frontier_host)
+  target_compile_definitions(cf_loadtest PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(cf_loadtest PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME cf_loadtest_8 COMMAND cf_loadtest --players 8 --seconds 20 --check)
+  add_test(NAME cf_loadtest_64 COMMAND cf_loadtest --players 64 --seconds 10 --check)
 
   # Not a test: prints server time per step for 8 and 64 bots (docs/design.md, budgets).
   add_executable(cf_step_bench tests/step_bench.cpp)

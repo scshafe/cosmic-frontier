@@ -112,6 +112,21 @@ struct World::Impl {
   std::vector<Ref<CharacterVirtual>> characters;
   std::vector<PlayerState> players;
 
+  DefaultBroadPhaseLayerFilter bp_filter() const { return physics.GetDefaultBroadPhaseLayerFilter(layers::kMoving); }
+  DefaultObjectLayerFilter layer_filter() const { return physics.GetDefaultLayerFilter(layers::kMoving); }
+
+  RVec3 spawn_position(std::size_t seat) const {
+    const std::size_t n = level.spawns.size();
+    const LevelSpawn& sp = level.spawns[seat % n];
+    const std::size_t k = seat / n;
+    return RVec3(sp.pos[0] * 0.01f + kSpread[k % 9][0], sp.pos[1] * 0.01f + 2.5f * static_cast<float>(k / 9),
+                 sp.pos[2] * 0.01f + kSpread[k % 9][1]);
+  }
+  std::uint16_t spawn_yaw(std::size_t seat) const {
+    const LevelSpawn& sp = level.spawns[seat % level.spawns.size()];
+    return static_cast<std::uint16_t>((static_cast<std::int32_t>(sp.yaw) * kYawUnitsPerTurn / 360) & 0xffff);
+  }
+
   void read_back(std::size_t seat) {
     CharacterVirtual& c = *characters[seat];
     PlayerState& p = players[seat];
@@ -155,34 +170,25 @@ World::World(const Level& level, std::size_t players, const MoveTuning& tuning)
                        .Create()
                        .Get();
 
-  const std::size_t n = level.spawns.size();
   w.players.resize(players);
   for (std::size_t seat = 0; seat < players; ++seat) {
-    const LevelSpawn& sp = level.spawns[seat % n];
-    const std::size_t k = seat / n;
-    RVec3 pos(sp.pos[0] * 0.01f + kSpread[k % 9][0], sp.pos[1] * 0.01f + 2.5f * static_cast<float>(k / 9),
-              sp.pos[2] * 0.01f + kSpread[k % 9][1]);
     Ref<CharacterVirtualSettings> settings = new CharacterVirtualSettings();
     settings->mShape = w.player_shape;
     settings->mMaxSlopeAngle = DegreesToRadians(46.0f);
     settings->mSupportingVolume = Plane(Vec3::sAxisY(), -kPlayerRadius);
     settings->mID = CharacterID(static_cast<uint32>(seat + 1));  // the same in every process
-    Ref<CharacterVirtual> c = new CharacterVirtual(settings, pos, Quat::sIdentity(), seat, &w.physics);
+    Ref<CharacterVirtual> c = new CharacterVirtual(settings, w.spawn_position(seat), Quat::sIdentity(), seat, &w.physics);
     c->SetCharacterVsCharacterCollision(&w.char_vs_char);
     w.char_vs_char.Add(c);
     w.characters.push_back(c);
-    PlayerState& p = w.players[seat];
-    p.yaw = static_cast<std::uint16_t>((static_cast<std::int32_t>(sp.yaw) * kYawUnitsPerTurn / 360) & 0xffff);
-    // Settle onto the floor so on_ground is right from the first step.
-    c->RefreshContacts(w.physics.GetDefaultBroadPhaseLayerFilter(layers::kMoving),
-                       w.physics.GetDefaultLayerFilter(layers::kMoving), {}, {}, w.temp);
-    w.read_back(seat);
+    respawn(seat);
   }
 }
 
 World::~World() {
   if (impl_)
-    for (auto& c : impl_->characters) impl_->char_vs_char.Remove(c);
+    for (std::size_t i = 0; i < impl_->characters.size(); ++i)
+      if (impl_->players[i].active) impl_->char_vs_char.Remove(impl_->characters[i]);
 }
 
 std::size_t World::player_count() const { return impl_->players.size(); }
@@ -192,50 +198,97 @@ const Level& World::level() const { return impl_->level; }
 void World::step(std::span<const Input> inputs) {
   Impl& w = *impl_;
   if (inputs.size() != w.players.size()) throw std::invalid_argument("one input per player");
-  const MoveTuning& t = w.tuning;
-  const auto bp_filter = w.physics.GetDefaultBroadPhaseLayerFilter(layers::kMoving);
-  const auto layer_filter = w.physics.GetDefaultLayerFilter(layers::kMoving);
-  CharacterVirtual::ExtendedUpdateSettings update;
-
-  // Players move in seat order.
-  for (std::size_t seat = 0; seat < w.players.size(); ++seat) {
-    const Input& in = inputs[seat];
-    CharacterVirtual& c = *w.characters[seat];
-    PlayerState& p = w.players[seat];
-    p.yaw = in.yaw;
-    p.pitch = std::clamp<std::int16_t>(in.pitch, -kPitchLimit, kPitchLimit);
-
-    float fx = 0, fz = 0;
-    yaw_forward(in.yaw, fx, fz);
-    const Vec3 forward(fx, 0, fz);
-    const Vec3 right(-fz, 0, fx);
-    Vec3 wish = forward * static_cast<float>(in.held(kForward) - in.held(kBack)) +
-                right * static_cast<float>(in.held(kRight) - in.held(kLeft));
-    if (!wish.IsNearZero()) wish = wish.Normalized();
-
-    Vec3 vel = c.GetLinearVelocity();
-    Vec3 horizontal(vel.GetX(), 0, vel.GetZ());
-    float vertical = vel.GetY();
-    const bool grounded = c.GetGroundState() == CharacterBase::EGroundState::OnGround && vertical <= 0.1f;
-    horizontal = move_towards(horizontal, wish * t.walk_speed, (grounded ? t.ground_accel : t.air_accel) * kStepSeconds);
-    if (grounded) {
-      vertical = in.held(kJump) ? t.jump_speed : 0.0f;
-    } else {
-      vertical = std::max(vertical - t.gravity * kStepSeconds, -t.max_fall_speed);
-    }
-    c.SetLinearVelocity(horizontal + Vec3(0, vertical, 0));
-    c.ExtendedUpdate(kStepSeconds, Vec3(0, -t.gravity, 0), update, bp_filter, layer_filter, {}, {}, w.temp);
-
-    // Round to what the network carries.
-    RVec3 pos = c.GetPosition();
-    Vec3 v = c.GetLinearVelocity();
-    c.SetPosition(RVec3(quantise(pos.GetX(), kPositionQuantum), quantise(pos.GetY(), kPositionQuantum),
-                        quantise(pos.GetZ(), kPositionQuantum)));
-    c.SetLinearVelocity(Vec3(quantise(v.GetX(), kVelocityQuantum), quantise(v.GetY(), kVelocityQuantum),
-                             quantise(v.GetZ(), kVelocityQuantum)));
-    w.read_back(seat);
-  }
+  for (std::size_t seat = 0; seat < w.players.size(); ++seat)
+    if (w.players[seat].active) step_player(seat, inputs[seat]);
   ++steps_;
+}
+
+void World::step_player(std::size_t seat, const Input& in) {
+  Impl& w = *impl_;
+  const MoveTuning& t = w.tuning;
+  CharacterVirtual& c = *w.characters.at(seat);
+  PlayerState& p = w.players[seat];
+  p.yaw = in.yaw;
+  p.pitch = std::clamp<std::int16_t>(in.pitch, -kPitchLimit, kPitchLimit);
+
+  float fx = 0, fz = 0;
+  yaw_forward(in.yaw, fx, fz);
+  const Vec3 forward(fx, 0, fz);
+  const Vec3 right(-fz, 0, fx);
+  Vec3 wish = forward * static_cast<float>(in.held(kForward) - in.held(kBack)) +
+              right * static_cast<float>(in.held(kRight) - in.held(kLeft));
+  if (!wish.IsNearZero()) wish = wish.Normalized();
+
+  Vec3 vel = c.GetLinearVelocity();
+  Vec3 horizontal(vel.GetX(), 0, vel.GetZ());
+  float vertical = vel.GetY();
+  const bool grounded = c.GetGroundState() == CharacterBase::EGroundState::OnGround && vertical <= 0.1f;
+  horizontal = move_towards(horizontal, wish * t.walk_speed, (grounded ? t.ground_accel : t.air_accel) * kStepSeconds);
+  if (grounded) {
+    vertical = in.held(kJump) ? t.jump_speed : 0.0f;
+  } else {
+    vertical = std::max(vertical - t.gravity * kStepSeconds, -t.max_fall_speed);
+  }
+  c.SetLinearVelocity(horizontal + Vec3(0, vertical, 0));
+  CharacterVirtual::ExtendedUpdateSettings update;
+  c.ExtendedUpdate(kStepSeconds, Vec3(0, -t.gravity, 0), update, w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
+
+  // Round to what the network carries, then find the contacts again at the
+  // rounded position, so the player's state is exactly (position, velocity)
+  // and a client that is sent it continues identically.
+  RVec3 pos = c.GetPosition();
+  Vec3 v = c.GetLinearVelocity();
+  c.SetPosition(RVec3(quantise(pos.GetX(), kPositionQuantum), quantise(pos.GetY(), kPositionQuantum),
+                      quantise(pos.GetZ(), kPositionQuantum)));
+  c.SetLinearVelocity(Vec3(quantise(v.GetX(), kVelocityQuantum), quantise(v.GetY(), kVelocityQuantum),
+                           quantise(v.GetZ(), kVelocityQuantum)));
+  c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
+  w.read_back(seat);
+}
+
+void World::set_player(std::size_t seat, const PlayerState& s, bool contacts) {
+  Impl& w = *impl_;
+  CharacterVirtual& c = *w.characters.at(seat);
+  PlayerState& p = w.players[seat];
+  c.SetPosition(RVec3(s.pos[0], s.pos[1], s.pos[2]));
+  c.SetLinearVelocity(Vec3(s.vel[0], s.vel[1], s.vel[2]));
+  p.yaw = s.yaw;
+  p.pitch = s.pitch;
+  if (contacts) {
+    c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
+    w.read_back(seat);
+  } else {
+    for (int i = 0; i < 3; ++i) {
+      p.pos[i] = s.pos[i];
+      p.vel[i] = s.vel[i];
+    }
+    p.on_ground = s.on_ground;
+  }
+}
+
+void World::set_active(std::size_t seat, bool active) {
+  Impl& w = *impl_;
+  PlayerState& p = w.players.at(seat);
+  if (p.active == active) return;
+  p.active = active;
+  if (active) {
+    w.char_vs_char.Add(w.characters[seat]);
+    respawn(seat);
+  } else {
+    w.char_vs_char.Remove(w.characters[seat]);
+  }
+}
+
+void World::respawn(std::size_t seat) {
+  Impl& w = *impl_;
+  CharacterVirtual& c = *w.characters.at(seat);
+  c.SetPosition(w.spawn_position(seat));
+  c.SetLinearVelocity(Vec3::sZero());
+  PlayerState& p = w.players[seat];
+  p.yaw = w.spawn_yaw(seat);
+  p.pitch = 0;
+  c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
+  w.read_back(seat);
 }
 
 std::uint64_t World::hash() const {
@@ -259,7 +312,7 @@ std::uint64_t World::hash() const {
     for (float f : p.vel) mix_float(f);
     mix(&p.yaw, sizeof p.yaw);
     mix(&p.pitch, sizeof p.pitch);
-    const std::uint8_t g = p.on_ground ? 1 : 0;
+    const std::uint8_t g = static_cast<std::uint8_t>((p.on_ground ? 1 : 0) | (p.active ? 2 : 0));
     mix(&g, 1);
   }
   return h;
