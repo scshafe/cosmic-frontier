@@ -28,8 +28,8 @@ inline constexpr float kHeadFrom = 1.4f;      // a hit this high above the feet 
 
 inline constexpr std::uint32_t kRespawnSteps = 3 * kStepsPerSecond;  // decision 3: 3 seconds
 // Decision 10: a shot is judged against the targets as the shooter saw them,
-// at most 200 ms before the step it was fired at.
-inline constexpr std::uint32_t kRewindLimitSteps = kStepsPerSecond / 5;
+// at most 250 ms before the step it was fired at.
+inline constexpr std::uint32_t kRewindLimitSteps = kStepsPerSecond / 4;
 inline constexpr int kViewDelayPerStep = 8;  // Input::view_delay units in one step
 
 // The unit vector a look direction points along.
