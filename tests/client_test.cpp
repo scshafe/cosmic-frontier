@@ -151,6 +151,8 @@ spawn 0 0 -1200 180
     ServerMatchConfig mc;
     mc.seats = 2;
     mc.token = token;
+    mc.score_limit = 2;
+    mc.end_steps = 2 * kStepsPerSecond;
     const auto server_addr = nt::Address::v4(10, 0, 0, 1, 7777);
     auto server_link = net.make_link(server_addr);
     ServerHost server(*server_link, open, mc);
@@ -170,15 +172,21 @@ spawn 0 0 -1200 180
     CHECK(a.match().state() == ClientMatch::State::Playing && b.match().state() == ClientMatch::State::Playing);
     // a faces b (12 m away; which spawn each got depends on who joined first)
     // and aims at its chest.
-    const PlayerState me = a.match().own();
-    const auto them = a.match().other(b.match().seat());
-    CHECK(them.has_value());
-    if (them) {
+    auto aim = [&] {
+      const PlayerState me = a.match().own();
+      const auto them = a.match().other(b.match().seat());
+      CHECK(them.has_value());
+      if (!them) return;
       const float dx = them->pos[0] - me.pos[0], dz = them->pos[2] - me.pos[2];
       const float dist = std::sqrt(dx * dx + dz * dz);
       CHECK(std::fabs(dist - 12.0f) < 0.1f);
       a.set_aim(std::atan2(-dx, -dz), std::atan2(them->pos[1] + 1.0f - (me.pos[1] + kEyeHeight), dist));
-    }
+    };
+    CHECK(a.match().phase() == MatchPhase::Playing);
+    // Ten minutes, counted from b's arrival (rounded up).
+    CHECK(a.hud().corner == "You 0 of 2, tied for the lead  |  10:00" ||
+          a.hud().corner == "You 0 of 2, tied for the lead  |  9:59");
+    aim();
     (void)a.take_sounds();
     (void)b.take_sounds();
     InputFrame fire;
@@ -223,6 +231,51 @@ spawn 0 0 -1200 180
     CHECK(!b.match().down() && b.match().health() == kMaxHealth && b.hud().centre.empty());
     auto back = b.take_sounds();
     CHECK(count(back, Sound::Back) == 1);
+    // The score: one take-down. b sees it held on Tab.
+    CHECK(a.hud().corner.rfind("You 1 of 2, leading", 0) == 0);
+    CHECK(b.hud().corner.rfind("You 0  |  Leader 1 of 2", 0) == 0);
+    CHECK(b.hud().board.empty());
+    InputFrame tab;
+    tab.scoreboard = true;
+    run(20'000, InputFrame{}, tab);
+    const Hud board = b.hud();
+    CHECK(board.board.size() == 3);
+    if (board.board.size() == 3) {
+      CHECK(board.board[1].rfind(a_name + " ", 0) == 0);
+      CHECK(board.board[2].rfind(b_name + " (you)", 0) == 0);
+      CHECK(board.board[1].substr(board.board[1].size() - 21) == "         1          0");
+    }
+    // The second take-down ends the match: the end screen, and who won.
+    aim();
+    (void)a.take_sounds();
+    (void)b.take_sounds();
+    for (int i = 0; i < 100 && a.match().phase() != MatchPhase::Ended; ++i) run(10'000, fire, InputFrame{});
+    run(100'000, InputFrame{}, InputFrame{});
+    CHECK(a.match().phase() == MatchPhase::Ended && b.match().phase() == MatchPhase::Ended);
+    CHECK(a.hud().centre.rfind("You win!\nNext match in ", 0) == 0);
+    CHECK(b.hud().centre.rfind(a_name + " wins\nNext match in ", 0) == 0);
+    CHECK(a.hud().board.size() == 3 && b.hud().board.size() == 3);  // shown without Tab
+    CHECK(a.hud().corner.empty());
+    CHECK(a.match().down() && b.match().down());  // everyone out of the world
+    CHECK(count(a.take_sounds(), Sound::Won) == 1);
+    CHECK(count(b.take_sounds(), Sound::Over) == 1);
+    // Two seconds later, the next match: everyone back, the scores at zero.
+    run(2'200'000, InputFrame{}, InputFrame{});
+    CHECK(a.match().phase() == MatchPhase::Playing);
+    CHECK(!a.match().down() && !b.match().down());
+    CHECK(a.hud().corner.rfind("You 0 of 2, tied for the lead", 0) == 0);
+    CHECK(a.hud().board.empty() && a.hud().centre.empty());
+  }
+  {  // The standings: most take-downs, then fewest times down; winners level.
+    std::vector<SeatScore> rows(5);
+    rows[0] = {true, false, 3, 2};
+    rows[1] = {true, true, 5, 1};
+    rows[2] = {false, false, 0, 0};
+    rows[3] = {true, false, 5, 1};
+    rows[4] = {true, false, 5, 3};
+    CHECK((standings(rows) == std::vector<std::size_t>{1, 3, 4, 0}));
+    CHECK((winners(rows) == std::vector<std::size_t>{1, 3}));
+    CHECK(winners(std::vector<SeatScore>(3)).empty());
   }
   {  // The sounds: each made, not too long, never clipping, and the same every time.
     for (int i = 0; i < kSoundCount; ++i) {

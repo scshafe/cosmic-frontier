@@ -102,6 +102,20 @@ std::vector<float> synthesize(Sound sound) {
       add_tone(s, 440, 880, 1.0, 0.12, 0, 0.01);
       normalise(s, 0.5f);
       break;
+    case Sound::Won:  // three rising notes, the last held
+      s = make(0.95);
+      add_tone(s, 523, 523, 0.8, 0.12);
+      add_tone(s, 659, 659, 0.8, 0.12, 0.13);
+      add_tone(s, 784, 784, 0.9, 0.30, 0.26);
+      add_tone(s, 1568, 1568, 0.25, 0.22, 0.26);
+      normalise(s, 0.6f);
+      break;
+    case Sound::Over:  // two low notes, falling
+      s = make(0.90);
+      add_tone(s, 392, 392, 0.8, 0.18);
+      add_tone(s, 294, 294, 0.9, 0.35, 0.20);
+      normalise(s, 0.55f);
+      break;
   }
   return s;
 }

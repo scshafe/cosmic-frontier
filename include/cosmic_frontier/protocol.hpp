@@ -16,7 +16,10 @@
 //                                          delta-coded, the shots fired since
 //                                          the last update (sent once), and the
 //                                          hits and kills this client has not
-//                                          confirmed yet (repeated until it has)
+//                                          confirmed yet (repeated until it has),
+//                                          and the match's phase and the score
+//                                          rows that changed since the last
+//                                          update it confirmed
 
 #include <array>
 #include <cstdint>
@@ -32,7 +35,7 @@
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 3;
+inline constexpr std::uint16_t kProtocolVersion = 4;
 inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
@@ -99,6 +102,34 @@ struct GameEvent {
   friend bool operator==(const GameEvent&, const GameEvent&) = default;
 };
 
+// The match (docs/design.md, decision 3): free-for-all, first to the score
+// limit or most take-downs when time runs out.
+//   Waiting: fewer than two players; take-downs are not counted.
+//   Playing: until someone reaches the score limit or the time runs out.
+//   Ended:   the end screen; no one can fire; then the next match.
+enum class MatchPhase : std::uint8_t { Waiting = 0, Playing = 1, Ended = 2 };
+
+// One seat's row on the scoreboard.
+struct SeatScore {
+  bool present = false;  // someone sits there
+  bool bot = false;      // a bot the server plays
+  std::uint8_t kills = 0;
+  std::uint8_t deaths = 0;
+
+  friend bool operator==(const SeatScore&, const SeatScore&) = default;
+};
+
+// The match's state, and the rows that changed since what the client
+// confirmed: rows carry their whole new value, so a repeat does no harm.
+struct MatchInfo {
+  MatchPhase phase = MatchPhase::Waiting;
+  std::uint32_t phase_end = 0;   // Playing: the step the time runs out; Ended: the next match begins
+  std::uint8_t score_limit = 0;  // 0: none
+  std::vector<std::pair<std::uint8_t, SeatScore>> rows;  // (seat, row)
+
+  friend bool operator==(const MatchInfo&, const MatchInfo&) = default;
+};
+
 inline constexpr std::size_t kMaxShotsPerUpdate = 64;
 inline constexpr std::size_t kMaxEventsPerUpdate = 32;
 
@@ -115,6 +146,7 @@ struct UpdateMsg {
   std::vector<ShotEvent> shots;
   std::uint16_t first_event_id = 0; // the id of events[0]; the rest follow in order
   std::vector<GameEvent> events;
+  std::optional<MatchInfo> match;   // only when something changed since the client's confirmed update
 };
 
 // Players other than the receiver, as snapshot entities (id = seat + 1).

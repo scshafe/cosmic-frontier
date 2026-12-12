@@ -81,6 +81,10 @@ int main(int argc, char** argv) {
   mc.seats = players;
   mc.token = token;
   mc.damage = damage;
+  // One endless match: the measurement is of fighting, not of end screens.
+  // The scoreboard still changes with every take-down and is sent as usual.
+  mc.score_limit = 0;
+  mc.time_limit_steps = 0;
   nt::ServerConfig sc;
   sc.seed = 1;
   sc.max_connections = players + 4;

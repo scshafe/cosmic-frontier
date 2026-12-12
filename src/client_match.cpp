@@ -59,6 +59,7 @@ void ClientMatch::welcome(std::span<const std::uint8_t> data) {
   }
   seat_ = w->seat;
   seats_ = w->seats;
+  rows_.assign(seats_, SeatScore{});
   steps_per_update_ = w->steps_per_update;
   world_ = std::make_unique<World>(level_, seats_);
   for (std::size_t s = 0; s < seats_; ++s)
@@ -163,6 +164,13 @@ void ClientMatch::update(std::span<const std::uint8_t> data) {
     next_event_id_ = static_cast<std::uint16_t>(id + 1);
     ++stats_.events;
     if (events_.size() < 256) events_.push_back(m->events[i]);
+  }
+  if (m->match) {
+    phase_ = m->match->phase;
+    phase_end_ = m->match->phase_end;
+    score_limit_ = m->match->score_limit;
+    for (const auto& [seat, row] : m->match->rows)
+      if (seat < rows_.size()) rows_[seat] = row;
   }
   if (m->has_own) reconcile(*m);
 }

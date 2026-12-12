@@ -34,6 +34,7 @@ struct InputFrame {
   float mouse_dy = 0;  // down is positive
   std::array<bool, kKeyCount> held{};
   bool fire = false;   // the fire button is held
+  bool scoreboard = false;  // the scoreboard key (Tab) is held
 };
 
 struct Instance {
@@ -60,12 +61,24 @@ struct RenderFrame {
   std::vector<OverlayVertex> overlay;
 };
 
-// Text for the screen: the newest take-downs, and a line in the middle
-// (while down: by whom and when you are back).
+// Text for the screen: the newest take-downs (top left), the score and the
+// clock (top right), a line in the middle (while down: by whom and when you
+// are back; on the end screen: who won and when the next match begins), and
+// the scoreboard (while Tab is held, and on the end screen): a header line
+// and a line per player, best first, in columns for a fixed-width font.
 struct Hud {
   std::vector<std::string> feed;
+  std::string corner;
   std::string centre;
+  std::vector<std::string> board;
 };
+
+// The seats in the order of the scoreboard: most take-downs first, then
+// fewest times taken down, then by seat. Empty seats are left out.
+std::vector<std::size_t> standings(const std::vector<SeatScore>& rows);
+// The winners: the first in the standings and everyone level with them
+// (as many take-downs and as few times down).
+std::vector<std::size_t> winners(const std::vector<SeatScore>& rows);
 
 // Meshes: interleaved position (3 floats) and normal (3 floats), and
 // triangle indices.
@@ -148,6 +161,8 @@ class GameClient {
   Micros now_ = 0;
   std::uint32_t next_own_fire_ = 0;  // the first step the rifle is ready, as this client counts
   bool was_down_ = false;
+  bool show_board_ = false;
+  MatchPhase phase_seen_ = MatchPhase::Waiting;
   std::optional<std::size_t> downed_by_;
   Micros muzzle_at_ = -1'000'000'000, marker_at_ = -1'000'000'000, hurt_at_ = -1'000'000'000;
   bool marker_head_ = false;
