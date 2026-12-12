@@ -102,6 +102,13 @@ int main() {
     CHECK(d && d->others == m.others);
     CHECK(!decode_update(delta, nullptr));  // the baseline is needed
   }
+  {  // tokens
+    auto t = parse_token("00112233445566778899aabbccddeeFF");
+    CHECK(t && (*t)[0] == 0x00 && (*t)[1] == 0x11 && (*t)[15] == 0xff);
+    CHECK(!parse_token("00112233445566778899aabbccddeef"));
+    CHECK(!parse_token("00112233445566778899aabbccddeefg"));
+    CHECK(!parse_token(""));
+  }
   {  // garbage never crashes
     std::mt19937 rng(3);
     for (int i = 0; i < 20000; ++i) {

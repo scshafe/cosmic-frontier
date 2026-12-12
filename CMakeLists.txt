@@ -45,6 +45,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_host PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+# The executables: the game server and the headless bots.
+foreach(exe cf_server cf_bot)
+  if(exe STREQUAL "cf_server")
+    add_executable(${exe} server/main.cpp)
+  else()
+    add_executable(${exe} tools/cf_bot.cpp)
+  endif()
+  target_link_libraries(${exe} PRIVATE cosmic_frontier_host)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(${exe} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+endforeach()
+
 include(CTest)
 if(BUILD_TESTING)
   set(CF_LEVELS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/levels")
@@ -69,6 +82,10 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cf_loadtest_8 COMMAND cf_loadtest --players 8 --seconds 20 --check)
   add_test(NAME cf_loadtest_64 COMMAND cf_loadtest --players 64 --seconds 10 --check)
+
+  # The real executables over UDP on loopback.
+  add_test(NAME cf_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/e2e $<TARGET_FILE:cf_server> $<TARGET_FILE:cf_bot>)
+  set_tests_properties(cf_e2e PROPERTIES TIMEOUT 60)
 
   # Not a test: prints server time per step for 8 and 64 bots (docs/design.md, budgets).
   add_executable(cf_step_bench tests/step_bench.cpp)

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "cosmic_frontier/input.hpp"
@@ -32,6 +33,9 @@ inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
 
 using Token = std::array<std::uint8_t, kTokenBytes>;
+
+// A token written as 32 hex digits (CF_MATCH_TOKEN); nothing for anything else.
+std::optional<Token> parse_token(std::string_view hex);
 
 enum class MsgType : std::uint8_t { Hello = 1, Welcome = 2, Refused = 3, Inputs = 4, Update = 5 };
 enum class RefuseReason : std::uint8_t { Version = 1, Token = 2, Full = 3 };

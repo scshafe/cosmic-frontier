@@ -537,7 +537,12 @@ How they are measured:
    client's replay of its inputs from the server's state matches the server
    bit for bit (`tests/movement_test.cpp`, `tests/netcode_test.cpp`). The
    second half is the server and bot executables over UDP and the Docker
-   image.
+   image. **Built:** `cf_server` (one match on a UDP port, the token from
+   `CF_MATCH_TOKEN`, a line of counters a minute), `cf_bot` (N real clients
+   with the wander brain), the image (`Dockerfile`, `docs/server.md`), and
+   two end-to-end tests: the executables on loopback (`scripts/e2e`, in
+   verify) and the images container to container (`scripts/image-e2e`, CI's
+   image job).
 3. **First playable: two players walking in one box level over the real
    network path.** The Mac app: window, flat-shaded Metal renderer of the box
    level and capsule players, mouse look, WASD and jump, connect by address.
