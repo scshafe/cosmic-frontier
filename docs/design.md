@@ -5,7 +5,7 @@ project's agent keeps it in step with the code. Hard-to-reverse choices will
 get a record in `docs/decisions/`.
 
 Status: **accepted, 2026-12-12** (the owner: "all picks"). Proposed
-2026-12-11. Milestone 1 is next.
+2026-12-11. Milestone 1 is built (see "Milestones").
 
 Sources read for this draft: netplay-kit `docs/design.md` and
 `docs/decisions/0001` to `0007` at commit `74fded0c` (2026-12-07); ledgefall
@@ -356,7 +356,7 @@ interfaces, nothing else.
 | UDP connection, handshake, reliable and unreliable channels, round trip and clock sync, simulated lossy network for tests | netplay-kit `transport`, pinned commit (today `74fded0c`) | Used as it is |
 | Lobby, rooms, join tokens, game-server registration, results, home page, Docker images, deploy | netplay-kit, after the change asked for in decision 7 | Until then, the server is started with one match and players connect by address |
 | Renderer | ours | First version: flat-shaded boxes and capsules, one shader, one draw per kind of shape, no textures, no shadows. A few hundred lines |
-| Level format | ours | First version: a text file listing boxes (centre, size, rotation about the vertical axis, colour, solid or not) and spawn points. The same file makes Jolt's static bodies and the renderer's boxes. A level editor waits until levels outgrow hand editing |
+| Level format | ours | First version (`include/cosmic_frontier/level.hpp`): a text file listing boxes (centre and size in whole centimetres, rotation in whole degrees, colour, solid or not) and spawn points. Integers only, so every platform reads the same world. A box may be tilted, which is how ramps are made. The same file makes Jolt's static bodies and the renderer's boxes. A level editor waits until levels outgrow hand editing |
 | Asset pipeline | ours | Nothing until characters (decision 6); then a Mac-only converter from USDZ through ModelIO to a compact mesh-and-skeleton file |
 | Changes netplay-kit needs | a PR there, through the owner session | Hosting non-rollback matches (decision 7). The client app links only netplay-kit's transport, as ledgefall does (the rest of netplay-kit needs a newer macOS than the app's floor) |
 
@@ -492,6 +492,16 @@ How they are measured:
    that walks, jumps and slides along walls with `CharacterVirtual` from
    inputs; a bot brain that wanders; a cross-platform golden-hash test of a
    scripted run on both CI machines. No network, no window.
+   **Built.** `World` (`include/cosmic_frontier/world.hpp`), `Input`, the level
+   format and `levels/box.level` (40 m square, 4 m walls, a raised floor at
+   1.5 m up a 20-degree ramp, three 25 cm steps, four pillars, eight spawn
+   points), `WanderBot`, and decision `0001-jolt-pin.md`. Movement: 6 m/s on
+   foot, jumps about 1.2 m high, gravity 20 m/s², 46-degree slopes walkable;
+   players block each other. Positions are rounded to 1/512 m and velocities
+   to 1/256 m/s at the end of every step. First measurement of server time per
+   step, wander bots in the box room, Release build, this PC (x86_64):
+   8 players about 8 µs median (budget 500 µs), 64 players about 0.3 ms
+   (budget 4 ms). Milestone 2's `cf_loadtest` adds the network's share.
 2. **The network, headless.** The server executable on netplay-kit's transport
    with one fixed match (players connect by address with a shared match
    token); the update format with deltas; client prediction and

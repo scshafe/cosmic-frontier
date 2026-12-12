@@ -8,3 +8,4 @@ xcuserdata/
 compile_commands.json
 /app/.build/
 /build-server/
+/build-*/
