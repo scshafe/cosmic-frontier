@@ -7,18 +7,50 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_library(cosmic_frontier_core src/version.cpp)
+include(cmake/Jolt.cmake)
+
+# The simulation follows Jolt's rules for cross-platform determinism
+# (docs/design.md, "Physics"): precise floating point, no contraction.
+set(CF_FP_FLAGS -ffp-contract=off)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  list(APPEND CF_FP_FLAGS -ffp-model=precise)
+endif()
+
+add_library(cosmic_frontier_core
+  src/version.cpp
+  src/input.cpp
+  src/level.cpp
+  src/world.cpp
+  src/bot.cpp)
 add_library(cosmic_frontier::cosmic_frontier_core ALIAS cosmic_frontier_core)
 target_include_directories(cosmic_frontier_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
+target_link_libraries(cosmic_frontier_core PUBLIC Jolt)
+target_compile_options(cosmic_frontier_core PRIVATE ${CF_FP_FLAGS})
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(cosmic_frontier_core_smoke_test tests/smoke_test.cpp)
-  target_link_libraries(cosmic_frontier_core_smoke_test PRIVATE cosmic_frontier::cosmic_frontier_core)
-  add_test(NAME cosmic_frontier_core_smoke COMMAND cosmic_frontier_core_smoke_test)
+  set(CF_LEVELS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/levels")
+  set(CF_GOLDEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")
+  foreach(name smoke input level movement determinism bot)
+    add_executable(cf_${name}_test tests/${name}_test.cpp)
+    target_link_libraries(cf_${name}_test PRIVATE cosmic_frontier::cosmic_frontier_core)
+    target_compile_options(cf_${name}_test PRIVATE ${CF_FP_FLAGS})
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+      target_compile_options(cf_${name}_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    target_compile_definitions(cf_${name}_test PRIVATE
+      CF_LEVELS_DIR="${CF_LEVELS_DIR}" CF_GOLDEN_DIR="${CF_GOLDEN_DIR}")
+    add_test(NAME cf_${name} COMMAND cf_${name}_test)
+  endforeach()
+
+  # Not a test: prints server time per step for 8 and 64 bots (docs/design.md, budgets).
+  add_executable(cf_step_bench tests/step_bench.cpp)
+  target_link_libraries(cf_step_bench PRIVATE cosmic_frontier::cosmic_frontier_core)
+  target_compile_options(cf_step_bench PRIVATE ${CF_FP_FLAGS})
+  target_compile_definitions(cf_step_bench PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
 endif()
