@@ -7,9 +7,6 @@
 //
 // HOST may be a name or an address. Exits 0 when every bot joined and
 // received updates, 1 otherwise.
-#include <netdb.h>
-#include <sys/socket.h>
-
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -36,27 +33,6 @@ int usage() {
   return 2;
 }
 
-std::optional<nt::Address> resolve(const std::string& host_port) {
-  const auto colon = host_port.rfind(':');
-  if (colon == std::string::npos) return std::nullopt;
-  std::string host = host_port.substr(0, colon);
-  const int port = std::atoi(host_port.c_str() + colon + 1);
-  if (port <= 0 || port > 65535) return std::nullopt;
-  if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-  if (auto a = nt::Address::parse(host, static_cast<std::uint16_t>(port))) return a;
-  addrinfo hints{};
-  hints.ai_socktype = SOCK_DGRAM;
-  addrinfo* res = nullptr;
-  if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return std::nullopt;
-  char text[NI_MAXHOST] = {};
-  std::optional<nt::Address> out;
-  for (addrinfo* r = res; r && !out; r = r->ai_next)
-    if (getnameinfo(r->ai_addr, r->ai_addrlen, text, sizeof text, nullptr, 0, NI_NUMERICHOST) == 0)
-      out = nt::Address::parse(text, static_cast<std::uint16_t>(port));
-  freeaddrinfo(res);
-  return out;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -81,7 +57,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "cf_bot: CF_MATCH_TOKEN must be set to 32 hex digits\n");
     return 2;
   }
-  auto server = resolve(server_arg);
+  auto server = resolve_host_port(server_arg);
   if (!server) {
     std::fprintf(stderr, "cf_bot: cannot resolve %s\n", server_arg.c_str());
     return 2;

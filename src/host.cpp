@@ -1,12 +1,41 @@
 #include "cosmic_frontier/host.hpp"
 
+#include <netdb.h>
+#include <sys/socket.h>
+
 #include <chrono>
+#include <cstdlib>
 
 namespace cosmic_frontier {
 namespace {
 constexpr int kMaxCatchUpSteps = 5;
 Micros step_time(std::uint64_t step) { return static_cast<Micros>(step * 1'000'000 / kStepsPerSecond); }
 }  // namespace
+
+std::optional<npk::transport::Address> resolve_host_port(const std::string& host_port) {
+  const auto colon = host_port.rfind(':');
+  if (colon == std::string::npos || colon + 1 == host_port.size()) return std::nullopt;
+  std::string host = host_port.substr(0, colon);
+  const std::string port_text = host_port.substr(colon + 1);
+  for (char c : port_text)
+    if (c < '0' || c > '9') return std::nullopt;
+  const long port = std::strtol(port_text.c_str(), nullptr, 10);
+  if (port <= 0 || port > 65535 || host.empty()) return std::nullopt;
+  if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+  const auto p16 = static_cast<std::uint16_t>(port);
+  if (auto a = npk::transport::Address::parse(host, p16)) return a;
+  addrinfo hints{};
+  hints.ai_socktype = SOCK_DGRAM;
+  addrinfo* res = nullptr;
+  if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return std::nullopt;
+  std::optional<npk::transport::Address> out;
+  char text[NI_MAXHOST] = {};
+  for (addrinfo* r = res; r && !out; r = r->ai_next)
+    if (getnameinfo(r->ai_addr, r->ai_addrlen, text, sizeof text, nullptr, 0, NI_NUMERICHOST) == 0)
+      out = npk::transport::Address::parse(text, p16);
+  freeaddrinfo(res);
+  return out;
+}
 
 ServerHost::ServerHost(npk::transport::Link& link, const Level& level, const ServerMatchConfig& match,
                        const npk::transport::ServerConfig& transport)

@@ -45,6 +45,20 @@ jobs:
         run: |
           { echo '### cf_loadtest against bench/baseline.json'; echo '```'; ./scripts/bench; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # The app renders one frame off screen; the line says on what GPU, or
+      # that the runner has none.
+      - name: Render check
+        if: runner.os == 'macOS'
+        run: |
+          ./build/CosmicFrontier.app/Contents/MacOS/CosmicFrontier --check render-check.png | tee -a "$GITHUB_STEP_SUMMARY"
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: runner.os == 'macOS'
+        with:
+          name: render-check
+          path: render-check.png
+          retention-days: 14
+
   # The server image builds and serves bots, container to container.
   image:
     name: server image

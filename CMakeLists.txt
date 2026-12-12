@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
+# The oldest macOS the app runs on; set before project() so every target uses it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Oldest macOS the app supports")
 project(cosmic_frontier_core VERSION 0.0.1 LANGUAGES CXX)
 
 # cosmic-frontier: the game's shared C++ core (rules, simulation) used by the macOS client and the Linux server.
@@ -45,6 +47,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_host PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+# The client without a window: what the macOS app draws and how input becomes
+# aim and movement (docs/design.md, point 4). Built and tested everywhere.
+add_library(cosmic_frontier_client src/client/math.cpp src/client/game_client.cpp)
+target_link_libraries(cosmic_frontier_client PUBLIC cosmic_frontier_host)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(cosmic_frontier_client PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 # The executables: the game server and the headless bots.
 foreach(exe cf_server cf_bot)
   if(exe STREQUAL "cf_server")
@@ -57,6 +67,23 @@ foreach(exe cf_server cf_bot)
     target_compile_options(${exe} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
 endforeach()
+
+# The macOS app: AppKit, Metal and the shared client. Built only on macOS
+# (CI's macos job and the owner's Mac).
+if(APPLE)
+  enable_language(OBJCXX)
+  add_executable(CosmicFrontier MACOSX_BUNDLE app/macos/main.mm app/macos/metal_renderer.mm levels/box.level)
+  set_source_files_properties(levels/box.level PROPERTIES MACOSX_PACKAGE_LOCATION Resources/levels)
+  set_target_properties(CosmicFrontier PROPERTIES
+    MACOSX_BUNDLE_BUNDLE_NAME "Cosmic Frontier"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.scshafe.cosmic-frontier"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
+  target_link_libraries(CosmicFrontier PRIVATE cosmic_frontier_client
+    "-framework AppKit" "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework CoreGraphics"
+    "-framework ImageIO" "-framework UniformTypeIdentifiers")
+  target_compile_options(CosmicFrontier PRIVATE -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -74,6 +101,14 @@ if(BUILD_TESTING)
     add_test(NAME cf_${name} COMMAND cf_${name}_test)
   endforeach()
 
+  add_executable(cf_client_test tests/client_test.cpp)
+  target_link_libraries(cf_client_test PRIVATE cosmic_frontier_client)
+  target_compile_definitions(cf_client_test PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(cf_client_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME cf_client COMMAND cf_client_test)
+
   add_executable(cf_loadtest tests/loadtest.cpp)
   target_link_libraries(cf_loadtest PRIVATE cosmic_frontier_host)
   target_compile_definitions(cf_loadtest PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
@@ -86,6 +121,12 @@ if(BUILD_TESTING)
   # The real executables over UDP on loopback.
   add_test(NAME cf_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/e2e $<TARGET_FILE:cf_server> $<TARGET_FILE:cf_bot>)
   set_tests_properties(cf_e2e PROPERTIES TIMEOUT 60)
+
+  if(APPLE)
+    # One frame of the level rendered off screen and read back (skipped when
+    # the machine has no Metal device).
+    add_test(NAME cf_app_check COMMAND $<TARGET_FILE:CosmicFrontier> --check)
+  endif()
 
   # Not a test: prints server time per step for 8 and 64 bots (docs/design.md, budgets).
   add_executable(cf_step_bench tests/step_bench.cpp)
