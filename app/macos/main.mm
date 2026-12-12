@@ -6,11 +6,12 @@
 // Starting: a dialog asks for the server (host:port) and the match token,
 // remembered for next time. CF_SERVER and CF_MATCH_TOKEN, when both are set,
 // skip the dialog. Click in the window to aim with the mouse; Esc gives the
-// mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps.
+// mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps, the left
+// mouse button fires (once the mouse is aiming).
 //
 // `CosmicFrontier --check [picture.png]` renders one frame of the level off
-// screen, checks it is not blank and can save it (CI's macOS job runs it and
-// keeps the picture).
+// screen mid-fight (rifle, tracer, hit marker, health), checks it is not blank
+// and can save it (CI's macOS job runs it and keeps the picture).
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -30,6 +31,7 @@
 #include <npk/transport/udp_socket.hpp>
 
 #include "cosmic_frontier/client/game_client.hpp"
+#import "audio.h"
 #import "metal_renderer.h"
 
 namespace cf = cosmic_frontier;
@@ -67,6 +69,7 @@ std::string level_path() {
   std::set<unsigned short> _down;
   float _dx;
   float _dy;
+  BOOL _fire;
 }
 
 - (BOOL)acceptsFirstResponder {
@@ -86,7 +89,15 @@ std::string level_path() {
 }
 
 - (void)mouseDown:(NSEvent*)event {
-  if (!_captured) [self captureMouse];
+  if (!_captured) {
+    [self captureMouse];  // the first click takes the mouse; it does not fire
+    return;
+  }
+  _fire = YES;
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  _fire = NO;
 }
 
 - (void)mouseMoved:(NSEvent*)event {
@@ -112,6 +123,7 @@ std::string level_path() {
 }
 
 - (void)releaseMouse {
+  _fire = NO;
   if (!_captured) return;
   CGAssociateMouseAndMouseCursorPosition(true);
   [NSCursor unhide];
@@ -120,6 +132,7 @@ std::string level_path() {
 
 - (void)clearKeys {
   _down.clear();
+  _fire = NO;
 }
 
 - (cfc::InputFrame)takeInput {
@@ -130,6 +143,7 @@ std::string level_path() {
   in.held[cfc::kKeyLeft] = held(kKeyA, kKeyLeftArrow);
   in.held[cfc::kKeyRight] = held(kKeyD, kKeyRightArrow);
   in.held[cfc::kKeyJump] = held(kKeySpace, kKeySpace);
+  in.fire = _fire && _captured;
   in.mouse_dx = _dx;
   in.mouse_dy = _dy;
   _dx = _dy = 0;
@@ -154,6 +168,27 @@ std::string level_path() {
   std::unique_ptr<nt::UdpSocket> _socket;
   std::unique_ptr<cfc::GameClient> _game;
   std::string _title;
+  CFAudio* _audio;
+  NSTextField* _feedLabel;
+  NSTextField* _centreLabel;
+  std::string _feedText;
+  std::string _centreText;
+}
+
+// A label over the game: white, with a shadow so it reads on any background.
+static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
+  NSTextField* l = [NSTextField labelWithString:@""];
+  l.font = font;
+  l.textColor = NSColor.whiteColor;
+  l.alignment = alignment;
+  l.maximumNumberOfLines = 0;
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.8];
+  shadow.shadowOffset = NSMakeSize(1, -1);
+  shadow.shadowBlurRadius = 2;
+  l.shadow = shadow;
+  l.translatesAutoresizingMaskIntoConstraints = NO;
+  return l;
 }
 
 - (void)buildMenu {
@@ -275,6 +310,17 @@ std::string level_path() {
   _queue = [device newCommandQueue];
   _view.delegate = self;
   _window.contentView = _view;
+  _feedLabel = hud_label([NSFont boldSystemFontOfSize:14], NSTextAlignmentLeft);
+  _centreLabel = hud_label([NSFont boldSystemFontOfSize:22], NSTextAlignmentCenter);
+  [_view addSubview:_feedLabel];
+  [_view addSubview:_centreLabel];
+  [NSLayoutConstraint activateConstraints:@[
+    [_feedLabel.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:16],
+    [_feedLabel.topAnchor constraintEqualToAnchor:_view.topAnchor constant:12],
+    [_centreLabel.centerXAnchor constraintEqualToAnchor:_view.centerXAnchor],
+    [_centreLabel.centerYAnchor constraintEqualToAnchor:_view.centerYAnchor constant:-60],
+  ]];
+  _audio = [[CFAudio alloc] init];
   [_window center];
   [_window makeKeyAndOrderFront:nil];
   [_window makeFirstResponder:_view];
@@ -292,13 +338,27 @@ std::string level_path() {
     _window.title = [NSString stringWithUTF8String:title.c_str()];
   }
 
+  for (const auto& cue : _game->take_sounds()) [_audio play:cue];
+  const cfc::Hud hud = _game->hud();
+  std::string feed;
+  for (const auto& line : hud.feed) feed += (feed.empty() ? "" : "\n") + line;
+  if (feed != _feedText) {
+    _feedText = feed;
+    _feedLabel.stringValue = [NSString stringWithUTF8String:feed.c_str()];
+  }
+  if (hud.centre != _centreText) {
+    _centreText = hud.centre;
+    _centreLabel.stringValue = [NSString stringWithUTF8String:hud.centre.c_str()];
+  }
+
   MTLRenderPassDescriptor* pass = view.currentRenderPassDescriptor;
   id<CAMetalDrawable> drawable = view.currentDrawable;
   if (!pass || !drawable) return;
-  const CGSize size = view.drawableSize;
-  const float aspect = size.height > 0 ? static_cast<float>(size.width / size.height) : 1.0f;
+  const NSSize points = view.bounds.size;
   id<MTLCommandBuffer> commands = [_queue commandBuffer];
-  [_renderer encodeFrame:_game->frame(aspect) pass:pass commandBuffer:commands];
+  [_renderer encodeFrame:_game->frame(static_cast<float>(points.width), static_cast<float>(points.height))
+                    pass:pass
+           commandBuffer:commands];
   [commands presentDrawable:drawable];
   [commands commit];
 }
@@ -386,7 +446,7 @@ static int run_check(const char* picture) {
 
   id<MTLCommandQueue> queue = [device newCommandQueue];
   id<MTLCommandBuffer> commands = [queue commandBuffer];
-  const cfc::RenderFrame frame = cfc::level_preview(level, 0, static_cast<float>(w) / static_cast<float>(h));
+  const cfc::RenderFrame frame = cfc::level_preview(level, 0, static_cast<float>(w), static_cast<float>(h), true);
   [renderer encodeFrame:frame pass:pass commandBuffer:commands];
   id<MTLBuffer> readback = [device newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
   id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];

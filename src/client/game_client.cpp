@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
+
+#include "cosmic_frontier/combat.hpp"
 
 namespace cosmic_frontier::client {
 namespace {
@@ -88,45 +91,28 @@ std::vector<Instance> level_boxes(const Level& level) {
               rotation_y(static_cast<float>(b.yaw) * deg) * rotation_x(static_cast<float>(b.pitch) * deg) *
               rotation_z(static_cast<float>(b.roll) * deg) *
               scaling(b.size[0] * 0.01f, b.size[1] * 0.01f, b.size[2] * 0.01f);
-    i.color = rgb(b.rgb, b.solid ? 1.0f : 0.5f);
+    i.color = rgb(b.rgb);
     out.push_back(i);
   }
   return out;
 }
 
-GameClient::GameClient(const Level& level, npk::transport::Link& link, const npk::transport::Address& server,
-                       const Token& token, const GameClientConfig& config)
-    : level_(level), config_(config), host_(link, server, level, token), level_boxes_(level_boxes(level)),
-      server_text_(server.to_string()) {}
-
-Input GameClient::sample(const PlayerState&) const {
-  Input in;
-  if (held_[kKeyForward]) in.buttons |= kForward;
-  if (held_[kKeyBack]) in.buttons |= kBack;
-  if (held_[kKeyLeft]) in.buttons |= kLeft;
-  if (held_[kKeyRight]) in.buttons |= kRight;
-  if (held_[kKeyJump]) in.buttons |= kJump;
-  float turns = yaw_ / (2 * kPi);
-  turns -= std::floor(turns);
-  in.yaw = static_cast<std::uint16_t>(static_cast<std::int32_t>(std::lround(turns * kYawUnitsPerTurn)) & 0xffff);
-  in.pitch = static_cast<std::int16_t>(
-      std::clamp<long>(std::lround(pitch_ / (kPi / 2) * kPitchLimit), -kPitchLimit, kPitchLimit));
-  return in;
-}
-
-void GameClient::update(Micros now, const InputFrame& input) {
-  held_ = input.held;
-  auto& m = host_.match();
-  if (m.state() == ClientMatch::State::Playing && !aim_set_) {
-    yaw_ = yaw_radians(m.own().yaw);  // start facing where the spawn point faces
-    aim_set_ = true;
-  }
-  yaw_ -= input.mouse_dx * config_.sensitivity;
-  pitch_ = std::clamp(pitch_ - input.mouse_dy * config_.sensitivity, -kMaxPitch, kMaxPitch);
-  host_.update(now, [this](const PlayerState& self) { return sample(self); });
+std::string seat_name(std::size_t seat) {
+  static const char* const kNames[8] = {"Orange", "Blue", "Green", "Yellow", "Violet", "Teal", "Pink", "White"};
+  std::string name = kNames[seat % 8];
+  if (seat >= 8) name += " " + std::to_string(seat / 8 + 1);
+  return name;
 }
 
 namespace {
+
+constexpr Micros kTracerLife = 80'000;
+constexpr Micros kMuzzleLife = 45'000;
+constexpr Micros kMarkerLife = 160'000;
+constexpr Micros kHurtLife = 320'000;
+constexpr Micros kFeedLife = 6'000'000;
+constexpr std::size_t kFeedLines = 5;
+const std::array<float, 3> kMuzzleInView{0.16f, -0.15f, -0.82f};  // right, down, ahead of the eye
 
 void set_scene(RenderFrame& f) {
   f.sky = {0.035f, 0.045f, 0.08f};
@@ -138,49 +124,358 @@ void set_scene(RenderFrame& f) {
 void add_player(RenderFrame& f, std::size_t seat, const float pos[3], std::uint16_t yaw_units) {
   const Mat4 body = translation(pos[0], pos[1], pos[2]) * rotation_y(yaw_radians(yaw_units));
   f.capsules.push_back({body, rgb(kSeatColours[seat % 8])});
-  // A dark visor on the front of the head, so others can see where you face.
+  // A dark visor on the front of the head, so others can see where you face,
+  // and a rifle held at the right hip.
   f.boxes.push_back({body * translation(0, 1.52f, -0.30f) * scaling(0.48f, 0.16f, 0.22f), rgb(0x10161e)});
+  f.boxes.push_back({body * translation(0.30f, 1.15f, -0.45f) * scaling(0.08f, 0.10f, 0.70f), rgb(0x2a2f36)});
+}
+
+std::array<float, 3> transform_point(const Mat4& m, const std::array<float, 3>& p) {
+  const auto r = m * std::array<float, 4>{p[0], p[1], p[2], 1};
+  return {r[0], r[1], r[2]};
+}
+
+// A thin glowing box from a to b.
+Instance beam(const std::array<float, 3>& a, const std::array<float, 3>& b, float thickness,
+              const std::array<float, 4>& color, float glow) {
+  std::array<float, 3> d{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+  const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+  Instance i;
+  i.color = color;
+  i.glow = glow;
+  if (len < 1e-4f) {
+    i.model = translation(a[0], a[1], a[2]) * scaling(0, 0, 0);
+    return i;
+  }
+  for (float& v : d) v /= len;
+  // A basis whose z is the beam's direction.
+  std::array<float, 3> up = std::fabs(d[1]) > 0.99f ? std::array<float, 3>{1, 0, 0} : std::array<float, 3>{0, 1, 0};
+  std::array<float, 3> x{up[1] * d[2] - up[2] * d[1], up[2] * d[0] - up[0] * d[2], up[0] * d[1] - up[1] * d[0]};
+  const float xl = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+  for (float& v : x) v /= xl;
+  const std::array<float, 3> y{d[1] * x[2] - d[2] * x[1], d[2] * x[0] - d[0] * x[2], d[0] * x[1] - d[1] * x[0]};
+  Mat4 basis = Mat4::identity();
+  for (int r = 0; r < 3; ++r) {
+    basis.at(r, 0) = x[static_cast<std::size_t>(r)];
+    basis.at(r, 1) = y[static_cast<std::size_t>(r)];
+    basis.at(r, 2) = d[static_cast<std::size_t>(r)];
+  }
+  i.model = translation((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2) * basis *
+            scaling(thickness, thickness, len);
+  return i;
+}
+
+// The 2D layer: rectangles given in points from the screen's centre,
+// turned by `angle`, converted to normalised device coordinates.
+class Overlay {
+ public:
+  Overlay(std::vector<OverlayVertex>& out, float width, float height)
+      : out_(out), sx_(2.0f / std::max(1.0f, width)), sy_(2.0f / std::max(1.0f, height)), w_(width), h_(height) {}
+  void rect(float cx, float cy, float w, float h, float angle, const std::array<float, 4>& c) {
+    const float ca = std::cos(angle), sa = std::sin(angle);
+    std::array<std::array<float, 2>, 4> p{};
+    const float hx = w / 2, hy = h / 2;
+    const float corners[4][2] = {{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+    for (int i = 0; i < 4; ++i) {
+      const float x = corners[i][0] * ca - corners[i][1] * sa + cx;
+      const float y = corners[i][0] * sa + corners[i][1] * ca + cy;
+      p[static_cast<std::size_t>(i)] = {x * sx_, y * sy_};
+    }
+    for (int k : {0, 1, 2, 0, 2, 3})
+      out_.push_back({p[static_cast<std::size_t>(k)][0], p[static_cast<std::size_t>(k)][1], c[0], c[1], c[2], c[3]});
+  }
+  void fill(const std::array<float, 4>& c) { rect(0, 0, w_, h_, 0, c); }
+  // From the bottom-left corner, in points.
+  void corner_rect(float x, float y, float w, float h, const std::array<float, 4>& c) {
+    rect(-w_ / 2 + x + w / 2, -h_ / 2 + y + h / 2, w, h, 0, c);
+  }
+
+ private:
+  std::vector<OverlayVertex>& out_;
+  float sx_, sy_, w_, h_;
+};
+
+void crosshair(Overlay& o, float alpha) {
+  const std::array<float, 4> c{1, 1, 1, alpha};
+  const float gap = 5, len = 7, thick = 2;
+  o.rect(0, gap + len / 2, thick, len, 0, c);
+  o.rect(0, -gap - len / 2, thick, len, 0, c);
+  o.rect(gap + len / 2, 0, len, thick, 0, c);
+  o.rect(-gap - len / 2, 0, len, thick, 0, c);
+}
+
+void health_bar(Overlay& o, int health) {
+  const float w = 180, h = 10;
+  o.corner_rect(24, 24, w + 4, h + 4, {0, 0, 0, 0.45f});
+  const float f = static_cast<float>(std::clamp(health, 0, kMaxHealth)) / kMaxHealth;
+  const std::array<float, 4> c{0.95f - 0.6f * f, 0.25f + 0.6f * f, 0.25f, 0.9f};
+  if (f > 0) o.corner_rect(26, 26, w * f, h, c);
+}
+
+void hit_marker(Overlay& o, float alpha, bool head) {
+  const std::array<float, 4> c =
+      head ? std::array<float, 4>{1.0f, 0.35f, 0.3f, alpha} : std::array<float, 4>{1, 1, 1, alpha};
+  const float r = 11, len = 8, thick = 2.5f;
+  for (int k = 0; k < 4; ++k) {
+    const float ang = kPi / 4 + static_cast<float>(k) * kPi / 2;
+    o.rect(std::cos(ang) * r, std::sin(ang) * r, len, thick, ang, c);
+  }
+}
+
+// The rifle held in view (cam: view space to world), and its flash.
+void add_view_rifle(RenderFrame& f, const Mat4& cam, bool flash) {
+  f.boxes.push_back({cam * translation(0.16f, -0.16f, -0.53f) * scaling(0.04f, 0.05f, 0.56f), rgb(0x2a2f36)});
+  f.boxes.push_back({cam * translation(0.16f, -0.125f, -0.42f) * scaling(0.018f, 0.025f, 0.12f), rgb(0x3d444d)});
+  if (flash)
+    f.boxes.push_back({cam * translation(kMuzzleInView[0], kMuzzleInView[1], kMuzzleInView[2]) *
+                           scaling(0.05f, 0.05f, 0.05f),
+                       {1.0f, 0.9f, 0.6f, 1}, 1});
+}
+
+Instance tracer_beam(const std::array<float, 3>& from, const std::array<float, 3>& to, float a, bool own) {
+  return beam(from, to, own ? 0.02f : 0.03f, {1.0f, 0.86f * a + 0.1f, 0.55f * a, 1}, 1);
+}
+
+float fade(Micros age, Micros life) {
+  return age < 0 || age >= life ? 0.0f : 1.0f - static_cast<float>(age) / static_cast<float>(life);
+}
+
+std::uint16_t yaw_units_of(float yaw) {
+  float turns = yaw / (2 * kPi);
+  turns -= std::floor(turns);
+  return static_cast<std::uint16_t>(static_cast<std::int32_t>(std::lround(turns * kYawUnitsPerTurn)) & 0xffff);
+}
+
+std::int16_t pitch_units_of(float pitch) {
+  return static_cast<std::int16_t>(
+      std::clamp<long>(std::lround(pitch / (kPi / 2) * kPitchLimit), -kPitchLimit, kPitchLimit));
 }
 
 }  // namespace
 
-RenderFrame level_preview(const Level& level, std::size_t spawn, float aspect) {
+RenderFrame level_preview(const Level& level, std::size_t spawn, float width, float height, bool action) {
   RenderFrame f;
   set_scene(f);
   f.boxes = level_boxes(level);
   const auto& sp = level.spawns.at(spawn % level.spawns.size());
   const float yaw = static_cast<float>(sp.yaw) * kPi / 180.0f;
   const float feet[3] = {sp.pos[0] * 0.01f - 4 * std::sin(yaw), sp.pos[1] * 0.01f, sp.pos[2] * 0.01f - 4 * std::cos(yaw)};
-  add_player(f, 1, feet, static_cast<std::uint16_t>(static_cast<std::int32_t>(std::lround((yaw + kPi) / (2 * kPi) * kYawUnitsPerTurn)) & 0xffff));
+  add_player(f, 1, feet, yaw_units_of(yaw + kPi));
   f.eye = {sp.pos[0] * 0.01f, sp.pos[1] * 0.01f + kEyeHeight, sp.pos[2] * 0.01f};
-  f.view_proj = perspective(75.0f * kPi / 180.0f, aspect, 0.05f, 500.0f) * view_matrix(f.eye, yaw, -0.08f);
+  const float pitch = -0.08f;
+  const float aspect = width / std::max(1.0f, height);
+  f.view_proj = perspective(75.0f * kPi / 180.0f, aspect, 0.05f, 500.0f) * view_matrix(f.eye, yaw, pitch);
+  Overlay o(f.overlay, width, height);
+  if (action) {
+    const Mat4 cam = translation(f.eye[0], f.eye[1], f.eye[2]) * rotation_y(yaw) * rotation_x(pitch);
+    add_view_rifle(f, cam, true);
+    f.boxes.push_back(
+        tracer_beam(transform_point(cam, kMuzzleInView), {feet[0], feet[1] + 1.2f, feet[2]}, 1.0f, true));
+  }
+  crosshair(o, 0.85f);
+  if (action) hit_marker(o, 1.0f, false);
+  health_bar(o, action ? 60 : kMaxHealth);
   return f;
 }
 
-RenderFrame GameClient::frame(float aspect) const {
+GameClient::GameClient(const Level& level, npk::transport::Link& link, const npk::transport::Address& server,
+                       const Token& token, const GameClientConfig& config)
+    : level_(level), config_(config), host_(link, server, level, token), level_boxes_(level_boxes(level)),
+      server_text_(server.to_string()) {}
+
+void GameClient::set_aim(float yaw, float pitch) {
+  yaw_ = yaw;
+  pitch_ = std::clamp(pitch, -kMaxPitch, kMaxPitch);
+  aim_set_ = true;
+}
+
+Input GameClient::sample(const PlayerState& self) {
+  Input in;
+  if (held_[kKeyForward]) in.buttons |= kForward;
+  if (held_[kKeyBack]) in.buttons |= kBack;
+  if (held_[kKeyLeft]) in.buttons |= kLeft;
+  if (held_[kKeyRight]) in.buttons |= kRight;
+  if (held_[kKeyJump]) in.buttons |= kJump;
+  if (fire_) in.buttons |= kFire;
+  in.yaw = yaw_units_of(yaw_);
+  in.pitch = pitch_units_of(pitch_);
+  // Show this step's shot at once, by the server's rule for the rifle.
+  const std::uint32_t step = host_.match().next_step();
+  if (fire_ && !host_.match().down() && static_cast<std::int32_t>(step - next_own_fire_) >= 0) {
+    next_own_fire_ = step + kRifleCooldownSteps;
+    own_shot(self, in);
+  }
+  return in;
+}
+
+void GameClient::own_shot(const PlayerState& self, const Input& in) {
+  // Where the line ends as this screen sees it: the level, or a player as drawn.
+  const auto origin = eye_position(self);
+  const auto dir = aim_direction(in.yaw, in.pitch);
+  const ClientMatch& m = host_.match();
+  float best = m.world() ? m.world()->level_ray(origin.data(), dir.data(), kRifleRange) : kRifleRange;
+  for (std::size_t s = 0; s < m.seats(); ++s)
+    if (auto o = m.other(s))
+      if (auto h = ray_capsule(origin, dir, best, {o->pos[0], o->pos[1], o->pos[2]})) best = h->distance;
+  const std::array<float, 3> end{origin[0] + dir[0] * best, origin[1] + dir[1] * best, origin[2] + dir[2] * best};
+  tracers_.push_back({muzzle(), end, now_, true});
+  muzzle_at_ = now_;
+  cue(Sound::Shot, nullptr, 0.8f);
+}
+
+void GameClient::cue(Sound s, const std::array<float, 3>* from, float volume) {
+  SoundCue c{s, volume, 0};
+  if (from) {
+    // Quieter with distance, and panned to the side it came from.
+    const auto e = eye();
+    const float dx = (*from)[0] - e[0], dy = (*from)[1] - e[1], dz = (*from)[2] - e[2];
+    const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+    c.volume = volume / (1.0f + d / 8.0f);
+    if (d > 0.01f) {
+      const float rx = std::cos(yaw_), rz = -std::sin(yaw_);  // the view's right, horizontally
+      c.pan = std::clamp((dx * rx + dz * rz) / d, -1.0f, 1.0f);
+    }
+  }
+  if (sounds_.size() < 64) sounds_.push_back(c);
+}
+
+void GameClient::take_news() {
+  ClientMatch& m = host_.match();
+  const std::size_t me = m.seat();
+  for (const ShotEvent& s : m.take_shots()) {
+    auto o = m.other(s.shooter);
+    if (!o) continue;
+    const Mat4 body = translation(o->pos[0], o->pos[1], o->pos[2]) * rotation_y(yaw_radians(o->yaw));
+    const auto from = transform_point(body, {0.30f, 1.15f, -0.80f});  // their rifle's muzzle
+    tracers_.push_back({from, s.end, now_, false});
+    cue(Sound::Shot, &from, 0.9f);
+  }
+  for (const GameEvent& e : m.take_events()) {
+    if (e.type == EventType::Hit) {
+      if (e.shooter == me) {
+        marker_at_ = now_;
+        marker_head_ = e.head;
+        cue(e.head ? Sound::HeadHit : Sound::Hit);
+      }
+      if (e.victim == me) {
+        hurt_at_ = now_;
+        cue(Sound::Hurt);
+      }
+      continue;
+    }
+    // A take-down.
+    std::string line;
+    if (e.shooter == me) line = "You took down " + seat_name(e.victim);
+    else if (e.victim == me) line = seat_name(e.shooter) + " took you down";
+    else line = seat_name(e.shooter) + " took down " + seat_name(e.victim);
+    if (e.head) line += " (head)";
+    feed_.push_back({line, now_});
+    while (feed_.size() > kFeedLines) feed_.pop_front();
+    if (e.shooter == me) cue(Sound::TakeDown);
+    if (e.victim == me) {
+      downed_by_ = e.shooter;
+      cue(Sound::Down);
+    }
+  }
+  if (m.down() != was_down_) {
+    if (was_down_) {
+      cue(Sound::Back);
+      downed_by_.reset();
+      yaw_ = yaw_radians(m.own().yaw);  // back at a spawn point: face where it faces
+      pitch_ = 0;
+    }
+    was_down_ = m.down();
+  }
+  std::erase_if(tracers_, [&](const Tracer& t) { return now_ - t.at >= kTracerLife; });
+  while (!feed_.empty() && now_ - feed_.front().at >= kFeedLife) feed_.pop_front();
+}
+
+void GameClient::update(Micros now, const InputFrame& input) {
+  now_ = now;
+  held_ = input.held;
+  fire_ = input.fire;
+  auto& m = host_.match();
+  if (m.state() == ClientMatch::State::Playing && !aim_set_) {
+    yaw_ = yaw_radians(m.own().yaw);  // start facing where the spawn point faces
+    aim_set_ = true;
+  }
+  yaw_ -= input.mouse_dx * config_.sensitivity;
+  pitch_ = std::clamp(pitch_ - input.mouse_dy * config_.sensitivity, -kMaxPitch, kMaxPitch);
+  host_.update(now, [this](const PlayerState& self) { return sample(self); });
+  if (m.state() == ClientMatch::State::Playing) take_news();
+}
+
+std::vector<SoundCue> GameClient::take_sounds() { return std::exchange(sounds_, {}); }
+
+std::array<float, 3> GameClient::eye() const {
+  const ClientMatch& m = host_.match();
+  if (m.state() != ClientMatch::State::Playing) {
+    const auto& sp = level_.spawns[0];
+    return {sp.pos[0] * 0.01f, sp.pos[1] * 0.01f + kEyeHeight, sp.pos[2] * 0.01f};
+  }
+  const PlayerState& a = m.own_previous();
+  const PlayerState& b = m.own();
+  const auto t = m.down() ? 1.0f : static_cast<float>(m.step_fraction());
+  std::array<float, 3> e{};
+  for (int i = 0; i < 3; ++i) e[static_cast<std::size_t>(i)] = a.pos[i] + (b.pos[i] - a.pos[i]) * t;
+  e[1] += m.down() ? 0.5f : kEyeHeight;  // down: the view sinks
+  return e;
+}
+
+Mat4 GameClient::camera() const {
+  const auto e = eye();
+  return translation(e[0], e[1], e[2]) * rotation_y(yaw_) * rotation_x(pitch_);
+}
+
+std::array<float, 3> GameClient::muzzle() const { return transform_point(camera(), kMuzzleInView); }
+
+RenderFrame GameClient::frame(float width, float height) const {
   RenderFrame f;
   set_scene(f);
   f.boxes = level_boxes_;
-
   const ClientMatch& m = host_.match();
-  std::array<float, 3> feet{0, 0, 0};
-  if (m.state() == ClientMatch::State::Playing) {
-    const PlayerState& a = m.own_previous();
-    const PlayerState& b = m.own();
-    const auto t = static_cast<float>(m.step_fraction());
-    for (int i = 0; i < 3; ++i) feet[static_cast<std::size_t>(i)] = a.pos[i] + (b.pos[i] - a.pos[i]) * t;
-    for (std::size_t s = 0; s < m.seats(); ++s) {
-      auto o = m.other(s);
-      if (o) add_player(f, s, o->pos, o->yaw);
-    }
-  } else if (!level_.spawns.empty()) {
-    const auto& sp = level_.spawns[0];
-    feet = {sp.pos[0] * 0.01f, sp.pos[1] * 0.01f, sp.pos[2] * 0.01f};
-  }
-  f.eye = {feet[0], feet[1] + kEyeHeight, feet[2]};
+  const bool playing = m.state() == ClientMatch::State::Playing;
+  if (playing)
+    for (std::size_t s = 0; s < m.seats(); ++s)
+      if (auto o = m.other(s)) add_player(f, s, o->pos, o->yaw);
+  f.eye = eye();
+  const float aspect = width / std::max(1.0f, height);
   constexpr float kDeg = kPi / 180.0f;
   f.view_proj = perspective(config_.fov_y_degrees * kDeg, aspect, 0.05f, 500.0f) * view_matrix(f.eye, yaw_, pitch_);
+
+  // Shots: bright lines that fade in a few frames.
+  for (const Tracer& t : tracers_) {
+    const float a = fade(now_ - t.at, kTracerLife);
+    if (a > 0) f.boxes.push_back(tracer_beam(t.from, t.to, a, t.own));
+  }
+  Overlay o(f.overlay, width, height);
+  if (playing && !m.down()) {
+    add_view_rifle(f, camera(), fade(now_ - muzzle_at_, kMuzzleLife) > 0);
+    crosshair(o, 0.85f);
+    const float ma = fade(now_ - marker_at_, kMarkerLife);
+    if (ma > 0) hit_marker(o, ma, marker_head_);
+  }
+  const float hurt = fade(now_ - hurt_at_, kHurtLife);
+  if (hurt > 0) o.fill({0.8f, 0.05f, 0.05f, 0.30f * hurt});
+  if (playing && m.down()) o.fill({0.02f, 0.02f, 0.05f, 0.5f});
+  if (playing) health_bar(o, m.health());
   return f;
+}
+
+Hud GameClient::hud() const {
+  Hud h;
+  for (const auto& l : feed_) h.feed.push_back(l.text);
+  const ClientMatch& m = host_.match();
+  if (m.state() == ClientMatch::State::Playing && m.down()) {
+    char buf[96];
+    const double secs = static_cast<double>(m.respawn_in()) / kStepsPerSecond;
+    if (downed_by_)
+      std::snprintf(buf, sizeof buf, "Taken down by %s. Back in %.1f s", seat_name(*downed_by_).c_str(), secs);
+    else
+      std::snprintf(buf, sizeof buf, "Taken down. Back in %.1f s", secs);
+    h.centre = buf;
+  }
+  return h;
 }
 
 bool GameClient::lost() const {
@@ -211,8 +506,9 @@ std::string GameClient::status() const {
   if (h.transport().state() == TS::Closed) return "Connection to " + server_text_ + " lost";
   if (ms == ClientMatch::State::Playing) {
     const auto rtt = h.transport().rtt();
-    std::snprintf(buf, sizeof buf, "Playing on %s, seat %zu, round trip %.0f ms", server_text_.c_str(),
-                  h.match().seat() + 1, rtt ? static_cast<double>(rtt->srtt()) / 1000.0 : 0.0);
+    std::snprintf(buf, sizeof buf, "Playing on %s as %s, health %d, round trip %.0f ms", server_text_.c_str(),
+                  seat_name(h.match().seat()).c_str(), h.match().health(),
+                  rtt ? static_cast<double>(rtt->srtt()) / 1000.0 : 0.0);
     return buf;
   }
   return "Connecting to " + server_text_ + "...";
