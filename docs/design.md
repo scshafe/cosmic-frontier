@@ -1,11 +1,11 @@
-# cosmic-frontier: design (proposed)
+# cosmic-frontier: design
 
 The brief (`docs/brief.md`) is fixed; this document is the designer's, and the
 project's agent keeps it in step with the code. Hard-to-reverse choices will
 get a record in `docs/decisions/`.
 
-Status: **proposed, 2026-12-11.** Nothing past the build skeleton is built.
-The owner's answers to "Owner decisions" below come before any code.
+Status: **accepted, 2026-12-12** (the owner: "all picks"). Proposed
+2026-12-11. Milestone 1 is next.
 
 Sources read for this draft: netplay-kit `docs/design.md` and
 `docs/decisions/0001` to `0007` at commit `74fded0c` (2026-12-07); ledgefall
@@ -43,12 +43,12 @@ Sources read for this draft: netplay-kit `docs/design.md` and
 
 ## Owner decisions
 
-Each question has lettered options, my pick and why. Answer with the number
-and letter ("1B, 2A, ..."), or "all picks". Anything you skip I build with my
-pick and you can change later; the ones marked **hard to change later** are
-worth a real answer now.
+Each question has lettered options, my pick and why. The owner answered on
+2026-12-12: "all picks", so every decision below takes the pick.
 
 ### 1. Setting and look
+
+**Answered by the owner, 2026-12-12: A.**
 
 What the game looks like decides how much art work each level costs.
 
@@ -66,6 +66,8 @@ later cuts bandwidth. B needs terrain and long sight lines (more to send, more
 to draw); C is cheapest but has the least character. The name fits A.
 
 ### 2. Movement style
+
+**Answered by the owner, 2026-12-12: B (grounded plus a short jetpack boost, after the first playable step).**
 
 This is most of how a shooter feels, and it shapes every level.
 **Hard to change later:** levels are built for one movement style.
@@ -85,6 +87,8 @@ number in the player state (one byte on the wire).
 
 ### 3. Game modes and what makes a match fun
 
+**Answered by the owner, 2026-12-12: A (free-for-all deathmatch first, then teams).**
+
 - **A.** Free-for-all deathmatch: everyone for themselves, first to a score or
   most points when time runs out. Then team deathmatch.
 - **B.** Teams from the start, with an objective (capture a flag, hold a
@@ -100,6 +104,8 @@ else as the heart of it.
 
 ### 4. Weapons
 
+**Answered by the owner, 2026-12-12: A first, then B.**
+
 - **A.** Everyone has the same weapon; skill decides.
 - **B.** Weapons are pickups placed in the level; you start with a basic one.
 - **C.** Choose a loadout when you spawn.
@@ -111,6 +117,8 @@ reason to move around the level and to fight over places. A loadout screen
 (C) is menu work that can wait. All weapon names and looks are made here.
 
 ### 5. Mouse and keyboard, controller, or both
+
+**Answered by the owner, 2026-12-12: B.**
 
 - **A.** Mouse and keyboard only.
 - **B.** Mouse and keyboard first; controller later, behind the same input
@@ -125,6 +133,8 @@ controller code alone. The catch with controllers: thumb-stick aiming needs
 fairness question you would want to decide then, not now.
 
 ### 6. Player characters
+
+**Answered by the owner, 2026-12-12: D now; A or C when characters come (A only if the owner is content for his characters to be public, so that one condition is asked again then).**
 
 Your animation library's characters carry skeletal animation and export as
 USDZ. On a Mac, Apple's own ModelIO can read USDZ, including skeletons and
@@ -152,6 +162,8 @@ but adds a private step to every build.
 
 ### 7. Where the server-owned network mode lives
 
+**Answered by the owner, 2026-12-12: C.**
+
 netplay-kit today has one mode (rollback) and its game server can only host
 rollback matches. This game needs a second, server-owned mode.
 
@@ -174,6 +186,8 @@ copy of the hosting code.
 
 ### 8. Hosting, and how friends reach the server
 
+**Answered by the owner, 2026-12-12: A now, B later.**
+
 - **A.** Your PC, through the existing runner lane, with friends joining via
   a Tailscale share (as ledgefall does). Free; each friend installs Tailscale
   once.
@@ -194,6 +208,8 @@ players, before "nearby only" sending, about 9 Mbit/s (see budgets).
 
 ### 9. Simulation and update rate (feel against cost)
 
+**Answered by the owner, 2026-12-12: B (60 steps a second, 30 updates a second).**
+
 How often the server moves the world, and how often it tells players.
 **Hard to change later:** movement numbers and bandwidth budgets are tuned to
 it.
@@ -211,6 +227,8 @@ keep in check. Far-away players could later be updated less often.
 
 ### 10. How far back a shot is judged
 
+**Answered by the owner, 2026-12-12: B (200 ms).**
+
 The server checks a shot against where the targets were on the shooter's
 screen, which is up to a round trip plus a short drawing delay in the past.
 Allowing more makes high-latency shooters fair; it also means a target can
@@ -225,6 +243,8 @@ relayed path (tens of ms more) still gets fair hits. Beyond 200 ms the
 shooter must lead the target a little. It is one number and easy to change.
 
 ### 11. What "much more" players means
+
+**Answered by the owner, 2026-12-12: B (about 64).**
 
 You want to raise the count well beyond 8 later. The number decides how big
 levels get and when "send only what is near" must be built.
