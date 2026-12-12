@@ -598,9 +598,15 @@ How they are measured:
    version 3), the client stopping its player while down, and bots that see,
    aim (with a reaction time, a turn speed and a wandering aim) and shoot.
    `tests/combat_test.cpp`, a shooting case in `tests/netcode_test.cpp`, and
-   the load test's bots fight. The second half is what the player sees and
-   hears: crosshair, hit markers, tracers, the rifle, sounds, health and the
-   kill feed in the Mac app.
+   the load test's bots fight. **Second half built:** what the player sees
+   and hears (`client/game_client.hpp`, tested on Linux; `app/macos`): your
+   own shots shown at once (tracer, flash, sound) while the hit marker waits
+   for the server's word; others' tracers and shots heard by distance and
+   side; a red flash when hurt; the crosshair, hit marker and health bar as
+   a 2D layer; the rifle in view; a kill feed and, while down, who took you
+   down and when you are back. The sounds are made in code
+   (`client/sounds.hpp`: tones and noise, no recordings). Players are named
+   by their suit colour until the lobby gives them names (milestone 5).
 5. **A match with a score.** Free-for-all to 15 or 10 minutes, scoreboard,
    end screen; through netplay-kit's lobby and home page once the hosting
    change (decision 7) has landed there; server-side bots fill seats.
