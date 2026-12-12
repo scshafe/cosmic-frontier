@@ -45,6 +45,13 @@ jobs:
         run: |
           { echo '### cf_loadtest against bench/baseline.json'; echo '```'; ./scripts/bench; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # The app renders one frame off screen; the line says on what GPU, or
+      # that the runner has none.
+      - name: Render check
+        if: runner.os == 'macOS'
+        run: |
+          ./build/CosmicFrontier.app/Contents/MacOS/CosmicFrontier --check | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The server image builds and serves bots, container to container.
   image:
     name: server image
