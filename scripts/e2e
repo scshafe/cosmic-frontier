@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# End to end over real UDP on loopback: cf_server on a free port, then four
+# cf_bot players for five seconds. Passes when every bot joined and played,
+# and a fifth player with the wrong token was refused.
+#   scripts/e2e <cf_server> <cf_bot>
+set -euo pipefail
+server_bin=$1
+bot_bin=$2
+cd "$(dirname "$0")/.."
+log=$(mktemp)
+trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
+token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+CF_MATCH_TOKEN=$token "$server_bin" --port 0 --seats 4 --seconds 20 >"$log" 2>&1 &
+pid=$!
+for _ in $(seq 50); do
+  port=$(sed -n 's/.*listening on UDP port \([0-9]*\).*/\1/p' "$log")
+  [[ -n "$port" ]] && break
+  sleep 0.1
+done
+[[ -n "$port" ]] || { echo "server did not start:"; cat "$log"; exit 1; }
+CF_MATCH_TOKEN=$token "$bot_bin" --server "127.0.0.1:$port" --bots 4 --seconds 5
+wrong=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+if CF_MATCH_TOKEN=$wrong "$bot_bin" --server "127.0.0.1:$port" --bots 1 --seconds 1 >"$log.bot" 2>&1; then
+  echo "a bot with the wrong token was let in"; cat "$log.bot"; rm -f "$log.bot"; exit 1
+fi
+grep -q refused "$log.bot" || { echo "expected a refusal:"; cat "$log.bot"; rm -f "$log.bot"; exit 1; }
+rm -f "$log.bot"
+echo "e2e: ok"

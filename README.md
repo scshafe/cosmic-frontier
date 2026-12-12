@@ -20,6 +20,10 @@ headless on netplay-kit's transport with bots. No window yet.
 ./scripts/bench       # bytes per player and server time per step, 8 and 64 bots, against bench/baseline.json
 ```
 
+## The server
+
+`docs/server.md`: the image, its port, its one secret and how to try it with bots.
+
 ## License
 
 MIT (`LICENSE`).

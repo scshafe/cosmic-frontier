@@ -50,6 +50,23 @@ bool decode_header(BitReader& in, UpdateMsg& m) {
 
 }  // namespace
 
+std::optional<Token> parse_token(std::string_view hex) {
+  if (hex.size() != 2 * kTokenBytes) return std::nullopt;
+  auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  Token t;
+  for (std::size_t i = 0; i < kTokenBytes; ++i) {
+    const int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return std::nullopt;
+    t[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+  }
+  return t;
+}
+
 const net::Schema& player_schema() {
   static const net::Schema schema{{
       {kPosBits, 7}, {kPosBits, 7}, {kPosBits, 7},  // x, y, z

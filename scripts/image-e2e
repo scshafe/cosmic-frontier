@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Builds the server and bot images and plays three bots against the server,
+# container to container over UDP. CI's image job runs it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+docker build -q -t cf-server:ci . >/dev/null
+docker build -q --target bot -t cf-bot:ci . >/dev/null
+token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+net=cf-e2e-$$
+docker network create "$net" >/dev/null
+cleanup() { docker rm -f "cf-srv-$$" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+docker run -d --name "cf-srv-$$" --network "$net" -e CF_MATCH_TOKEN="$token" cf-server:ci >/dev/null
+sleep 1
+docker run --rm --network "$net" -e CF_MATCH_TOKEN="$token" cf-bot:ci --server "cf-srv-$$:7777" --bots 3 --seconds 5
+docker logs "cf-srv-$$" | head -3
+echo "image-e2e: ok"
