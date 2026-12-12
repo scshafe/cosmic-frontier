@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
   while (nt::steady_now_us() - began < static_cast<nt::Micros>(seconds * 1e6)) {
     const nt::Micros now = nt::steady_now_us();
     for (std::size_t i = 0; i < count; ++i)
-      clients[i]->update(now, [&](const PlayerState& self) { return brains[i].think(self); });
+      clients[i]->update(now, [&](const PlayerState& self) { return brains[i].think(self, clients[i]->match()); });
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   int failed = 0;

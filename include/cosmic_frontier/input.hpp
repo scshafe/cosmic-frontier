@@ -19,7 +19,7 @@ enum Button : std::uint8_t {
   kRight = 1u << 3,
   kJump = 1u << 4,
   kCrouch = 1u << 5,  // reserved: not used yet
-  kFire = 1u << 6,    // reserved: milestone 4
+  kFire = 1u << 6,    // the rifle (combat.hpp)
   kBoost = 1u << 7,   // reserved: decision 2
 };
 
@@ -34,6 +34,11 @@ struct Input {
   std::uint8_t buttons = 0;
   std::uint16_t yaw = 0;
   std::int16_t pitch = 0;
+  // With kFire: how far in the past the other players on this client's
+  // screen were, in eighths of a step, behind the step this input is for.
+  // The server judges the shot against them there, up to its rewind limit
+  // (combat.hpp). Sent only with kFire; the movement code never reads it.
+  std::uint8_t view_delay = 0;
 
   bool held(Button b) const { return (buttons & b) != 0; }
   friend bool operator==(const Input&, const Input&) = default;
@@ -41,7 +46,8 @@ struct Input {
 
 inline constexpr std::size_t kInputBytes = 5;
 
-// Little-endian: buttons, yaw (2), pitch (2).
+// Little-endian: buttons, yaw (2), pitch (2). Movement only: view_delay is
+// carried by the Inputs message (protocol.hpp).
 std::array<std::uint8_t, kInputBytes> encode(const Input& in);
 // Refuses the wrong size and a pitch outside the limit.
 std::optional<Input> decode(std::span<const std::uint8_t> bytes);

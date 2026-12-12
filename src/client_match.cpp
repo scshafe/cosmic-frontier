@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace cosmic_frontier {
 namespace {
@@ -142,15 +143,40 @@ void ClientMatch::update(std::span<const std::uint8_t> data) {
     render_started_ = true;
   }
   place_others(m->others);
+  health_ = m->health;
+  respawn_in_ = m->respawn_in;
+  if (m->health == 0) {
+    down_ = true;
+  } else if (down_) {
+    down_ = false;
+    respawned_ = true;
+    ++stats_.respawns;
+  }
+  for (const auto& shot : m->shots)
+    if (shot.shooter != seat_ && shots_.size() < 256) shots_.push_back(shot);
+  for (std::size_t i = 0; i < m->events.size(); ++i) {
+    const auto id = static_cast<std::uint16_t>(m->first_event_id + i);
+    if (static_cast<std::int16_t>(static_cast<std::uint16_t>(id - next_event_id_)) < 0) {
+      ++stats_.events_repeated;
+      continue;
+    }
+    next_event_id_ = static_cast<std::uint16_t>(id + 1);
+    ++stats_.events;
+    if (events_.size() < 256) events_.push_back(m->events[i]);
+  }
   if (m->has_own) reconcile(*m);
 }
+
+std::vector<ShotEvent> ClientMatch::take_shots() { return std::exchange(shots_, {}); }
+std::vector<GameEvent> ClientMatch::take_events() { return std::exchange(events_, {}); }
 
 void ClientMatch::reconcile(const UpdateMsg& m) {
   const std::uint32_t s = m.last_step;
   const Predicted* p = find(s);
+  const bool respawn = std::exchange(respawned_, false);  // a new place, not a misprediction
   if (p && p->after == m.own && !force_replay_) return;  // the prediction was right
   force_replay_ = false;
-  if (p) {
+  if (!respawn && p) {
     ++stats_.corrections;
     stats_.correction_distance_sum += distance(p->after, m.own);
   }
@@ -209,9 +235,16 @@ std::vector<std::vector<std::uint8_t>> ClientMatch::advance(Micros now, const Sa
   while (step_accum_ >= kStepMicros && steps < kMaxStepsPerAdvance) {
     step_accum_ -= kStepMicros;
     ++steps;
-    const Input in = sample(world_->player(seat_));
+    Input in = sample(world_->player(seat_));
+    if (in.held(kFire)) {
+      // How far behind this input's step the others on screen are.
+      const double behind = (static_cast<double>(next_step_) - render_step_) * kViewDelayPerStep;
+      in.view_delay = static_cast<std::uint8_t>(std::clamp<long>(std::lround(behind), 0, 255));
+    } else {
+      in.view_delay = 0;
+    }
     prev_own_ = world_->player(seat_);
-    world_->step_player(seat_, in);
+    if (!down_) world_->step_player(seat_, in);
     Predicted& q = slot(next_step_);
     q = {next_step_, in, own_state(world_->player(seat_)), true};
     ++next_step_;

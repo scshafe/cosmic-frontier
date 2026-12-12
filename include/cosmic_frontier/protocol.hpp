@@ -12,7 +12,11 @@
 //                                          inputs for the last few steps
 //   Update   server -> client, unreliable: the world after a step, made for
 //                                          this client: its own player in full
-//                                          precision, the others delta-coded
+//                                          precision and health, the others
+//                                          delta-coded, the shots fired since
+//                                          the last update (sent once), and the
+//                                          hits and kills this client has not
+//                                          confirmed yet (repeated until it has)
 
 #include <array>
 #include <cstdint>
@@ -21,13 +25,14 @@
 #include <string_view>
 #include <vector>
 
+#include "cosmic_frontier/combat.hpp"
 #include "cosmic_frontier/input.hpp"
 #include "cosmic_frontier/net/delta.hpp"
 #include "cosmic_frontier/world.hpp"
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 2;
+inline constexpr std::uint16_t kProtocolVersion = 3;
 inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
@@ -72,14 +77,44 @@ struct OwnState {
   friend bool operator==(const OwnState&, const OwnState&) = default;
 };
 
+// A shot someone else fired: who, and where its line ended (a wall, a player
+// or its range), to 1/64 m. Cosmetic: sent once.
+struct ShotEvent {
+  std::uint8_t shooter = 0;  // seat
+  std::array<float, 3> end{};
+
+  friend bool operator==(const ShotEvent&, const ShotEvent&) = default;
+};
+
+// What the server decided. A hit goes to the shooter (a hit marker) and the
+// victim; a kill goes to everyone.
+enum class EventType : std::uint8_t { Hit = 0, Kill = 1 };
+struct GameEvent {
+  EventType type = EventType::Hit;
+  std::uint8_t shooter = 0;  // seat; for a kill, the killer
+  std::uint8_t victim = 0;   // seat
+  std::uint8_t damage = 0;   // hits only
+  bool head = false;
+
+  friend bool operator==(const GameEvent&, const GameEvent&) = default;
+};
+
+inline constexpr std::size_t kMaxShotsPerUpdate = 64;
+inline constexpr std::size_t kMaxEventsPerUpdate = 32;
+
 struct UpdateMsg {
   std::uint32_t seq = 0;            // 1, 2, ... for this client
   std::uint32_t baseline_seq = 0;   // what `others` is coded against; 0: none
   std::uint32_t last_step = 0;      // the step this is the world after
   std::int8_t input_lead = 0;       // newest input step from this client minus the server's next step; -128: none yet
-  bool has_own = false;
+  bool has_own = false;             // false while this client's player is down
   OwnState own;
+  std::uint8_t health = kMaxHealth; // 0: down
+  std::uint8_t respawn_in = 0;      // steps until back, while down
   net::Snapshot others;             // decoded: the full snapshot
+  std::vector<ShotEvent> shots;
+  std::uint16_t first_event_id = 0; // the id of events[0]; the rest follow in order
+  std::vector<GameEvent> events;
 };
 
 // Players other than the receiver, as snapshot entities (id = seat + 1).

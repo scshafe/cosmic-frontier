@@ -245,5 +245,70 @@ int main() {
     CHECK(h.closed().size() == 2);
     CHECK(h.server().players() == 0);
   }
+  {  // Shooting through the real client: one player aims at the other where
+     // its own screen draws it and holds fire; the other stands still. The
+     // shooter gets hit markers, the target goes down (and stops moving),
+     // comes back three seconds later, and nobody's prediction was wrong.
+    const Level open = must_parse(R"(format 1
+name Test Duel
+box 0 -50 0 6000 100 6000 0 0 0 808080
+spawn 0 0 0 0
+spawn 0 0 -1200 180
+)");
+    Harness h(open, 2, Line{30'000, 4'000, 0.0}, 4);
+    const std::size_t a = h.add_client(), b = h.add_client();
+    h.run(1'000'000, [](std::size_t, const PlayerState& self) { return Input{0, self.yaw, 0, 0}; });
+    std::vector<GameEvent> a_events, b_events;
+    std::vector<ShotEvent> b_shots;
+    bool b_was_down = false;
+    int a_down_steps_moved = 0;
+    auto shoot = [&](std::size_t c, const PlayerState& self) {
+      if (c != a) return Input{0, self.yaw, 0, 0};
+      auto target = h.client(a).other(h.client(b).seat());
+      if (!target) return Input{0, self.yaw, 0, 0};
+      const float dx = target->pos[0] - self.pos[0];
+      const float dy = target->pos[1] + 1.0f - (self.pos[1] + kEyeHeight);
+      const float dz = target->pos[2] - self.pos[2];
+      const float yaw = std::atan2(-dx, -dz), pitch = std::atan2(dy, std::sqrt(dx * dx + dz * dz));
+      constexpr float kPi = 3.14159265f;
+      Input in;
+      in.buttons = kFire;
+      in.yaw = static_cast<std::uint16_t>(static_cast<std::int32_t>(std::lround(yaw / (2 * kPi) * kYawUnitsPerTurn)) &
+                                          0xffff);
+      in.pitch = static_cast<std::int16_t>(std::lround(pitch / (kPi / 2) * kPitchLimit));
+      return in;
+    };
+    PlayerState b_at_down;
+    for (int i = 0; i < 60; ++i) {  // six seconds in tenths
+      h.run(100'000, shoot);
+      for (auto& e : h.client(a).take_events()) a_events.push_back(e);
+      for (auto& e : h.client(b).take_events()) b_events.push_back(e);
+      for (auto& sh : h.client(b).take_shots()) b_shots.push_back(sh);
+      if (h.client(b).down()) {
+        if (!b_was_down) b_at_down = h.client(b).own();
+        b_was_down = true;
+        if (h.client(b).own().pos[0] != b_at_down.pos[0] || h.client(b).own().pos[2] != b_at_down.pos[2])
+          ++a_down_steps_moved;
+      }
+    }
+    const auto& st = h.server().stats();
+    std::size_t hits_a = 0, kills_a = 0, hits_b = 0, kills_b = 0;
+    for (auto& e : a_events) (e.type == EventType::Hit ? hits_a : kills_a)++;
+    for (auto& e : b_events) (e.type == EventType::Hit ? hits_b : kills_b)++;
+    CHECK(st.kills >= 1);
+    CHECK(st.hits >= 5);
+    CHECK(hits_a == st.hits && hits_b == st.hits);  // every hit reached both, exactly once
+    CHECK(kills_a == st.kills && kills_b == st.kills);
+    CHECK(b_shots.size() >= st.shots - 2);  // the target saw the shots (the newest may still be in flight)
+    CHECK(b_was_down && a_down_steps_moved == 0);
+    CHECK(h.client(b).stats().respawns >= 1);
+    CHECK(h.client(a).stats().corrections == 0 && h.client(b).stats().corrections == 0);
+    // On this 30 ms line a shot is judged about 11 steps back: within the limit.
+    CHECK(st.rewound_steps <= st.shots * kRewindLimitSteps);
+    std::fprintf(stderr, "netcode: shooting: %llu shots, %llu hits, %llu take-downs, judged %.1f steps back\n",
+                 static_cast<unsigned long long>(st.shots), static_cast<unsigned long long>(st.hits),
+                 static_cast<unsigned long long>(st.kills),
+                 static_cast<double>(st.rewound_steps) / static_cast<double>(std::max<std::uint64_t>(1, st.shots)));
+  }
   return finish("netcode");
 }

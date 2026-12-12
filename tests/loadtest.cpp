@@ -3,7 +3,11 @@
 // measured"). Everything but the step timing is exactly repeatable: the
 // network, the transport and the bots are seeded and run on virtual time.
 //
-//   cf_loadtest --players 8 [--seconds 20] [--check] [--json]
+//   cf_loadtest --players 8 [--seconds 20] [--check] [--json] [--no-damage]
+//
+// The bots wander and fight (milestone 4). --no-damage measures the worst
+// case for bytes and time: everyone keeps shooting and nobody goes down, so
+// every player is simulated and sent all the time.
 //
 // --check exits 1 when a budget is broken: bytes exactly, server time per
 // step at twice its budget (shared machines are noisy).
@@ -46,14 +50,15 @@ constexpr double kWireOverhead = 48;  // IPv6 + UDP headers per datagram
 int main(int argc, char** argv) {
   std::size_t players = 8;
   double seconds = 20;
-  bool check = false, json = false;
+  bool check = false, json = false, damage = true;
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--players") && i + 1 < argc) players = static_cast<std::size_t>(std::atoi(argv[++i]));
     else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--check")) check = true;
     else if (!std::strcmp(argv[i], "--json")) json = true;
+    else if (!std::strcmp(argv[i], "--no-damage")) damage = false;
     else {
-      std::fprintf(stderr, "usage: cf_loadtest --players N [--seconds S] [--check] [--json]\n");
+      std::fprintf(stderr, "usage: cf_loadtest --players N [--seconds S] [--check] [--json] [--no-damage]\n");
       return 2;
     }
   }
@@ -75,6 +80,7 @@ int main(int argc, char** argv) {
   ServerMatchConfig mc;
   mc.seats = players;
   mc.token = token;
+  mc.damage = damage;
   nt::ServerConfig sc;
   sc.seed = 1;
   sc.max_connections = players + 4;
@@ -105,7 +111,7 @@ int main(int argc, char** argv) {
     net.advance(1000);
     server.update(now);
     for (std::size_t i = 0; i < players; ++i)
-      clients[i]->update(now, [&](const PlayerState& self) { return bots[i].think(self); });
+      clients[i]->update(now, [&](const PlayerState& self) { return bots[i].think(self, clients[i]->match()); });
     if (now + 1000 >= warmup && now < warmup) {
       s0 = server.match().stats();
       down0 = server_link->stats();
@@ -142,6 +148,14 @@ int main(int argc, char** argv) {
     if (clients[i]->match().state() == ClientMatch::State::Playing) ++joined;
   }
   const double used = static_cast<double>(s1.inputs_used - s0.inputs_used);
+  const double minute = 60.0 / seconds;
+  const double shots_min = static_cast<double>(s1.shots - s0.shots) * minute;
+  const double hits_min = static_cast<double>(s1.hits - s0.hits) * minute;
+  const double kills_min = static_cast<double>(s1.kills - s0.kills) * minute;
+  const double rewind_ms =
+      s1.shots > s0.shots ? static_cast<double>(s1.rewound_steps - s0.rewound_steps) /
+                                static_cast<double>(s1.shots - s0.shots) * 1000.0 / kStepsPerSecond
+                          : 0.0;
   const double missing = static_cast<double>(s1.inputs_missing - s0.inputs_missing);
 
   if (std::getenv("CF_DEBUG"))
@@ -156,14 +170,16 @@ int main(int argc, char** argv) {
     }
   if (json) {
     std::printf(
-        "{\"players\": %zu, \"seconds\": %.0f, \"down_payload\": %.1f, \"down_udp\": %.1f, \"down_wire\": %.1f, "
+        "{\"players\": %zu, \"damage\": %s, \"seconds\": %.0f, \"down_payload\": %.1f, \"down_udp\": %.1f, \"down_wire\": %.1f, "
         "\"up_payload\": %.1f, \"up_udp\": %.1f, \"up_wire\": %.1f, \"step_us_median\": %.1f, \"step_us_p99\": %.1f, "
-        "\"corrections_per_player_s\": %.3f, \"inputs_missing_pct\": %.2f}\n",
-        players, seconds, down_payload, down_udp, down_wire, up_payload, up_udp, up_wire, median, p99,
-        static_cast<double>(corrections) * per, 100 * missing / std::max(1.0, used + missing));
+        "\"corrections_per_player_s\": %.3f, \"inputs_missing_pct\": %.2f, \"shots_per_min\": %.0f, "
+        "\"hits_per_min\": %.0f, \"kills_per_min\": %.0f}\n",
+        players, damage ? "true" : "false", seconds, down_payload, down_udp, down_wire, up_payload, up_udp, up_wire, median, p99,
+        static_cast<double>(corrections) * per, 100 * missing / std::max(1.0, used + missing), shots_min, hits_min,
+        kills_min);
   } else {
-    std::printf("cf_loadtest: %zu players, %.0f s after %.0f s warm-up; 20 ms delay, 5 ms jitter, 1%% loss\n", players,
-                seconds, warmup / 1e6);
+    std::printf("cf_loadtest: %zu players%s, %.0f s after %.0f s warm-up; 20 ms delay, 5 ms jitter, 1%% loss\n",
+                players, damage ? "" : " (no damage: everyone stays up)", seconds, warmup / 1e6);
     std::printf("  server to each player: %7.0f B/s game payload, %7.0f B/s UDP, %7.0f B/s on the wire\n",
                 down_payload, down_udp, down_wire);
     std::printf("  each player to server: %7.0f B/s game payload, %7.0f B/s UDP, %7.0f B/s on the wire\n",
@@ -173,6 +189,8 @@ int main(int argc, char** argv) {
                 static_cast<double>(updates) * per, static_cast<double>(corrections) * per,
                 corrections ? corr_dist / static_cast<double>(corrections) : 0.0);
     std::printf("  player-steps without their input: %.2f%%\n", 100 * missing / std::max(1.0, used + missing));
+    std::printf("  the match, per minute: %.0f shots, %.0f hits, %.0f take-downs; shots judged %.0f ms back on average\n",
+                shots_min, hits_min, kills_min, rewind_ms);
   }
 
   int failures = 0;
@@ -191,6 +209,11 @@ int main(int argc, char** argv) {
     over("server to player, game payload B/s", down_payload, b.down_payload);
     over("player to server, game payload B/s", up_payload, b.up_payload);
     over("server time per step, median us (twice the budget)", median, 2 * b.step_us);
+    // The bots must fight: shots that hit and players taken down.
+    if (players >= 2 && (s1.hits == s0.hits || (damage && s1.kills == s0.kills))) {
+      std::fprintf(stderr, "the bots did not fight: %.0f hits and %.0f take-downs a minute\n", hits_min, kills_min);
+      ++failures;
+    }
   }
   return failures ? 1 : 0;
 }

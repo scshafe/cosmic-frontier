@@ -9,6 +9,8 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -289,6 +291,28 @@ void World::respawn(std::size_t seat) {
   p.pitch = 0;
   c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
   w.read_back(seat);
+}
+
+void World::spawn_at(std::size_t seat, std::size_t spawn) {
+  Impl& w = *impl_;
+  CharacterVirtual& c = *w.characters.at(seat);
+  const LevelSpawn& sp = w.level.spawns.at(spawn);
+  c.SetPosition(RVec3(sp.pos[0] * 0.01f, sp.pos[1] * 0.01f, sp.pos[2] * 0.01f));
+  c.SetLinearVelocity(Vec3::sZero());
+  PlayerState& p = w.players[seat];
+  p.yaw = static_cast<std::uint16_t>((static_cast<std::int32_t>(sp.yaw) * kYawUnitsPerTurn / 360) & 0xffff);
+  p.pitch = 0;
+  c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
+  w.read_back(seat);
+}
+
+float World::level_ray(const float origin[3], const float dir[3], float max_distance) const {
+  const Impl& w = *impl_;
+  const RRayCast ray(RVec3(origin[0], origin[1], origin[2]),
+                     Vec3(dir[0], dir[1], dir[2]) * max_distance);
+  RayCastResult hit;
+  if (w.physics.GetNarrowPhaseQueryNoLock().CastRay(ray, hit)) return hit.mFraction * max_distance;
+  return max_distance;
 }
 
 std::uint64_t World::hash() const {

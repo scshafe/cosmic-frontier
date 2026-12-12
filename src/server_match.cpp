@@ -1,6 +1,7 @@
 #include "cosmic_frontier/server_match.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace cosmic_frontier {
@@ -26,12 +27,55 @@ struct ServerMatch::Client {
   std::uint32_t acked = 0;
   std::array<std::pair<std::uint32_t, net::Snapshot>, kSentHistory> sent{};  // (seq, snapshot) by seq mod
   std::uint32_t malformed = 0;
+  struct Queued {
+    std::uint16_t id = 0;
+    GameEvent event;
+    std::uint32_t first_seq = 0;  // the first update that carried it; 0: not sent yet
+  };
+  std::deque<Queued> events;  // repeated until an update carrying them is acknowledged
+  std::uint16_t next_event_id = 0;
+  std::vector<ShotEvent> shots;  // others' shots since the last update
 };
 
 ServerMatch::ServerMatch(const Level& level, const ServerMatchConfig& config)
     : config_(config), level_(level), level_hash_(level_hash(level)), world_(level, config.seats) {
   for (std::size_t s = 0; s < config.seats; ++s) world_.set_active(s, false);
   last_input_.resize(config.seats);
+  health_.assign(config.seats, 0);
+  respawn_step_.assign(config.seats, 0);
+  next_fire_.assign(config.seats, 0);
+  for (auto& p : past_) {
+    p.feet.resize(config.seats);
+    p.present.resize(config.seats);
+  }
+}
+
+ServerMatch::Client* ServerMatch::client_at(std::size_t seat) {
+  for (auto& c : clients_)
+    if (c->seat == seat) return c.get();
+  return nullptr;
+}
+
+void ServerMatch::place_at_spawn(std::size_t seat) {
+  std::vector<std::array<float, 3>> others;
+  for (std::size_t s = 0; s < config_.seats; ++s)
+    if (s != seat && world_.player(s).active) {
+      const auto& p = world_.player(s);
+      others.push_back({p.pos[0], p.pos[1], p.pos[2]});
+    }
+  world_.set_active(seat, true);  // at the seat's own spot (spawn points shared by several seats are spread out)
+  const std::size_t spawn = farthest_spawn(level_, others, seat);
+  // Decision 3: the spawn point farthest from everyone, unless even that one
+  // is taken (more players than spawn points): then the seat's own spot.
+  const auto& sp = level_.spawns[spawn];
+  float nearest = 1e9f;
+  for (const auto& o : others) {
+    const float dx = sp.pos[0] * 0.01f - o[0], dy = sp.pos[1] * 0.01f - o[1], dz = sp.pos[2] * 0.01f - o[2];
+    nearest = std::min(nearest, dx * dx + dy * dy + dz * dz);
+  }
+  constexpr float kFree = 3 * kPlayerRadius;
+  if (nearest >= kFree * kFree) world_.spawn_at(seat, spawn);
+  health_[seat] = kMaxHealth;
 }
 
 ServerMatch::~ServerMatch() = default;
@@ -94,8 +138,9 @@ void ServerMatch::hello(ConnId conn, std::span<const std::uint8_t> data) {
   c->conn = conn;
   c->seat = seat;
   c->pending.resize(config_.input_window);
-  world_.set_active(seat, true);
-  last_input_[seat] = Input{0, world_.player(seat).yaw, 0};
+  place_at_spawn(seat);
+  next_fire_[seat] = static_cast<std::uint32_t>(world_.steps());
+  last_input_[seat] = Input{0, world_.player(seat).yaw, 0, 0};
   Welcome w;
   w.seat = static_cast<std::uint8_t>(seat);
   w.seats = static_cast<std::uint8_t>(config_.seats);
@@ -138,6 +183,7 @@ void ServerMatch::on_disconnect(ConnId conn) {
   auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto& c) { return c->conn == conn; });
   if (it == clients_.end()) return;
   world_.set_active((*it)->seat, false);
+  health_[(*it)->seat] = 0;
   clients_.erase(it);
 }
 
@@ -155,8 +201,119 @@ void ServerMatch::step() {
     slot.reset();
     inputs[c->seat] = last_input_[c->seat];
   }
+  fire(inputs, now);
   world_.step(inputs);
+  respawns(now + 1);
+  record_history(now);
   if (world_.steps() % config_.steps_per_update == 0) send_updates();
+}
+
+void ServerMatch::record_history(std::uint32_t step) {
+  Past& p = past_[step % past_.size()];
+  p.step = step;
+  p.valid = true;
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    const PlayerState& st = world_.player(s);
+    p.feet[s] = {st.pos[0], st.pos[1], st.pos[2]};
+    p.present[s] = st.active;
+  }
+}
+
+void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
+  struct Hit {
+    std::size_t shooter, victim;
+    int damage;
+    bool head;
+  };
+  std::vector<Hit> hits;
+  auto past = [&](std::uint32_t step) -> const Past* {
+    const Past& p = past_[step % past_.size()];
+    return p.valid && p.step == step ? &p : nullptr;
+  };
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    const Input& in = inputs[s];
+    if (!world_.player(s).active || !in.held(kFire) || static_cast<std::int32_t>(now - next_fire_[s]) < 0) continue;
+    next_fire_[s] = now + kRifleCooldownSteps;
+    ++stats_.shots;
+    const auto origin = eye_position(world_.player(s));
+    const auto dir = aim_direction(in.yaw, in.pitch);
+    float best = world_.level_ray(origin.data(), dir.data(), kRifleRange);
+
+    // Where the shooter saw the others: the state after step `view`, between
+    // two kept steps. The newest kept step is now - 1 (the world as it is).
+    const double delay = std::min(static_cast<double>(in.view_delay) / kViewDelayPerStep,
+                                  static_cast<double>(kRewindLimitSteps));
+    const double view = std::max(0.0, static_cast<double>(now) - 1.0 - std::max(0.0, delay - 1.0));
+    const auto k0 = static_cast<std::uint32_t>(std::floor(view));
+    const double t = view - k0;
+    const Past* p0 = past(k0);
+    const Past* p1 = t > 0 ? past(k0 + 1) : p0;
+    stats_.rewound_steps += now - 1 - k0;
+
+    std::optional<std::size_t> victim;
+    bool head = false;
+    for (std::size_t v = 0; v < config_.seats; ++v) {
+      if (v == s || !world_.player(v).active) continue;
+      std::array<float, 3> feet;
+      if (p0 && p1) {
+        if (!p0->present[v] || !p1->present[v]) continue;  // not there at the time the shooter saw
+        for (int i = 0; i < 3; ++i)
+          feet[static_cast<std::size_t>(i)] = static_cast<float>(
+              p0->feet[v][static_cast<std::size_t>(i)] +
+              (p1->feet[v][static_cast<std::size_t>(i)] - p0->feet[v][static_cast<std::size_t>(i)]) * t);
+      } else {  // the match has just begun: nothing kept yet
+        const auto& st = world_.player(v);
+        feet = {st.pos[0], st.pos[1], st.pos[2]};
+      }
+      if (auto h = ray_capsule(origin, dir, best, feet)) {
+        best = h->distance;
+        victim = v;
+        head = h->head;
+      }
+    }
+    ShotEvent shot;
+    shot.shooter = static_cast<std::uint8_t>(s);
+    for (int i = 0; i < 3; ++i)
+      shot.end[static_cast<std::size_t>(i)] = origin[static_cast<std::size_t>(i)] + dir[static_cast<std::size_t>(i)] * best;
+    for (auto& c : clients_)
+      if (c->seat != s && c->shots.size() < kMaxShotsPerUpdate) c->shots.push_back(shot);
+    if (victim) hits.push_back({s, *victim, head ? kRifleHeadDamage : kRifleDamage, head});
+  }
+  // Damage after every shot of the step is judged.
+  for (const Hit& h : hits) {
+    if (health_[h.victim] <= 0) continue;  // already down this step
+    ++stats_.hits;
+    if (h.head) ++stats_.head_hits;
+    if (config_.damage) health_[h.victim] = std::max(0, health_[h.victim] - h.damage);
+    const GameEvent hit{EventType::Hit, static_cast<std::uint8_t>(h.shooter), static_cast<std::uint8_t>(h.victim),
+                        static_cast<std::uint8_t>(h.damage), h.head};
+    if (Client* c = client_at(h.shooter)) queue_event(*c, hit);
+    if (Client* c = client_at(h.victim)) queue_event(*c, hit);
+    if (health_[h.victim] == 0) {
+      ++stats_.kills;
+      world_.set_active(h.victim, false);
+      respawn_step_[h.victim] = now + 1 + kRespawnSteps;
+      broadcast({EventType::Kill, static_cast<std::uint8_t>(h.shooter), static_cast<std::uint8_t>(h.victim), 0, h.head});
+    }
+  }
+}
+
+void ServerMatch::respawns(std::uint32_t next) {
+  for (auto& c : clients_) {
+    const std::size_t s = c->seat;
+    if (world_.player(s).active || static_cast<std::int32_t>(next - respawn_step_[s]) < 0) continue;
+    place_at_spawn(s);
+    next_fire_[s] = next;
+  }
+}
+
+void ServerMatch::queue_event(Client& c, const GameEvent& e) {
+  if (c.events.size() >= kMaxEventsPerUpdate) c.events.pop_front();  // never confirmed for a long time
+  c.events.push_back({c.next_event_id++, e, 0});
+}
+
+void ServerMatch::broadcast(const GameEvent& e) {
+  for (auto& c : clients_) queue_event(*c, e);
 }
 
 void ServerMatch::send_updates() {
@@ -171,8 +328,22 @@ void ServerMatch::send_updates() {
     m.last_step = next - 1;
     const auto lead = c->any_input ? static_cast<std::int32_t>(c->newest_input_step - next) : -128;
     m.input_lead = static_cast<std::int8_t>(std::clamp(lead, -128, 127));
-    m.has_own = true;
-    m.own = own_state(world_.player(c->seat));
+    const std::size_t seat = c->seat;
+    m.health = static_cast<std::uint8_t>(health_[seat]);
+    m.has_own = health_[seat] > 0;
+    if (m.has_own) m.own = own_state(world_.player(seat));
+    else m.respawn_in = static_cast<std::uint8_t>(std::clamp<std::int32_t>(
+             static_cast<std::int32_t>(respawn_step_[seat] - next), 0, 255));
+    // Events: drop the confirmed ones, send the rest (again).
+    while (!c->events.empty() && c->events.front().first_seq != 0 && c->events.front().first_seq <= c->acked)
+      c->events.pop_front();
+    if (!c->events.empty()) m.first_event_id = c->events.front().id;
+    for (auto& q : c->events) {
+      if (q.first_seq == 0) q.first_seq = m.seq;
+      m.events.push_back(q.event);
+    }
+    m.shots = std::move(c->shots);
+    c->shots.clear();
     for (const auto& e : all)
       if (e.id != c->seat + 1) m.others.push_back(e);
     const net::Snapshot* baseline = nullptr;
