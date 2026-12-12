@@ -41,7 +41,7 @@ namespace nt = npk::transport;
 namespace {
 
 // macOS virtual key codes (Carbon's kVK_* values).
-constexpr unsigned short kKeyA = 0, kKeyS = 1, kKeyD = 2, kKeyW = 13, kKeySpace = 49, kKeyEscape = 53;
+constexpr unsigned short kKeyA = 0, kKeyS = 1, kKeyD = 2, kKeyW = 13, kKeyTab = 48, kKeySpace = 49, kKeyEscape = 53;
 constexpr unsigned short kKeyLeftArrow = 123, kKeyRightArrow = 124, kKeyDownArrow = 125, kKeyUpArrow = 126;
 
 std::string level_path() {
@@ -138,6 +138,7 @@ std::string level_path() {
 - (cfc::InputFrame)takeInput {
   cfc::InputFrame in;
   auto held = [&](unsigned short a, unsigned short b) { return _down.count(a) > 0 || _down.count(b) > 0; };
+  in.scoreboard = _down.count(kKeyTab) > 0;
   in.held[cfc::kKeyForward] = held(kKeyW, kKeyUpArrow);
   in.held[cfc::kKeyBack] = held(kKeyS, kKeyDownArrow);
   in.held[cfc::kKeyLeft] = held(kKeyA, kKeyLeftArrow);
@@ -171,8 +172,12 @@ std::string level_path() {
   CFAudio* _audio;
   NSTextField* _feedLabel;
   NSTextField* _centreLabel;
+  NSTextField* _cornerLabel;
+  NSTextField* _boardLabel;
   std::string _feedText;
   std::string _centreText;
+  std::string _cornerText;
+  std::string _boardText;
 }
 
 // A label over the game: white, with a shadow so it reads on any background.
@@ -312,13 +317,25 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
   _window.contentView = _view;
   _feedLabel = hud_label([NSFont boldSystemFontOfSize:14], NSTextAlignmentLeft);
   _centreLabel = hud_label([NSFont boldSystemFontOfSize:22], NSTextAlignmentCenter);
+  _cornerLabel = hud_label([NSFont boldSystemFontOfSize:15], NSTextAlignmentRight);
+  // The scoreboard: columns, so a fixed-width font, on a dark panel.
+  _boardLabel = hud_label([NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightMedium], NSTextAlignmentLeft);
+  _boardLabel.drawsBackground = YES;
+  _boardLabel.backgroundColor = [NSColor colorWithWhite:0 alpha:0.6];
+  _boardLabel.hidden = YES;
   [_view addSubview:_feedLabel];
   [_view addSubview:_centreLabel];
+  [_view addSubview:_cornerLabel];
+  [_view addSubview:_boardLabel];
   [NSLayoutConstraint activateConstraints:@[
     [_feedLabel.leadingAnchor constraintEqualToAnchor:_view.leadingAnchor constant:16],
     [_feedLabel.topAnchor constraintEqualToAnchor:_view.topAnchor constant:12],
+    [_cornerLabel.trailingAnchor constraintEqualToAnchor:_view.trailingAnchor constant:-16],
+    [_cornerLabel.topAnchor constraintEqualToAnchor:_view.topAnchor constant:12],
     [_centreLabel.centerXAnchor constraintEqualToAnchor:_view.centerXAnchor],
     [_centreLabel.centerYAnchor constraintEqualToAnchor:_view.centerYAnchor constant:-60],
+    [_boardLabel.centerXAnchor constraintEqualToAnchor:_view.centerXAnchor],
+    [_boardLabel.topAnchor constraintEqualToAnchor:_centreLabel.bottomAnchor constant:16],
   ]];
   _audio = [[CFAudio alloc] init];
   [_window center];
@@ -349,6 +366,17 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
   if (hud.centre != _centreText) {
     _centreText = hud.centre;
     _centreLabel.stringValue = [NSString stringWithUTF8String:hud.centre.c_str()];
+  }
+  if (hud.corner != _cornerText) {
+    _cornerText = hud.corner;
+    _cornerLabel.stringValue = [NSString stringWithUTF8String:hud.corner.c_str()];
+  }
+  std::string board;
+  for (const auto& line : hud.board) board += (board.empty() ? "" : "\n") + line;
+  if (board != _boardText) {
+    _boardText = board;
+    _boardLabel.stringValue = [NSString stringWithUTF8String:board.c_str()];
+    _boardLabel.hidden = board.empty();
   }
 
   MTLRenderPassDescriptor* pass = view.currentRenderPassDescriptor;

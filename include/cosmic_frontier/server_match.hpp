@@ -20,6 +20,22 @@
 // damage is applied, so two players can take each other down at once. A
 // player taken down leaves the world and comes back after kRespawnSteps at
 // the spawn point farthest from everyone else.
+//
+// The match (decision 3, MatchPhase in protocol.hpp): with fewer than two
+// players it waits and take-downs are not counted. With two or more a match
+// begins: each take-down is a point, and the first to `score_limit`, or the
+// most when `time_limit_steps` run out, wins (ties: fewer times taken down,
+// then a shared win). Then the end screen for `end_steps`: everyone leaves
+// the world, no one fires, and the next match begins with everyone back at
+// the spawn points and the scores at zero. Below two players it waits again.
+// A seat's score belongs to whoever sits there: a player who leaves takes
+// their score with them, and a newcomer starts at zero.
+//
+// Bots (`fill`): while at least one person plays, the server fills the match
+// with bots up to `fill` players, playing them itself with the same brain as
+// cf_bot (bot.hpp), seeing everyone where they are now. A person who joins
+// takes a bot's seat when the match is full; the bots leave when the last
+// person does.
 
 #include <array>
 #include <deque>
@@ -29,6 +45,7 @@
 #include <span>
 #include <vector>
 
+#include "cosmic_frontier/bot.hpp"
 #include "cosmic_frontier/level.hpp"
 #include "cosmic_frontier/protocol.hpp"
 #include "cosmic_frontier/world.hpp"
@@ -47,6 +64,11 @@ struct ServerMatchConfig {
   // fired, judged and sent as usual, but nobody goes down, so everyone stays
   // in the world and in every update.
   bool damage = true;
+  std::uint8_t score_limit = 15;                             // take-downs to win; 0: none
+  std::uint32_t time_limit_steps = 10 * 60 * kStepsPerSecond; // 10 minutes; 0: none
+  std::uint32_t end_steps = 15 * kStepsPerSecond;           // the end screen
+  std::size_t fill = 0;                                     // bots fill the match up to this many players
+  std::uint64_t bot_seed = 1;
 };
 
 struct ServerMatchStats {
@@ -66,6 +88,9 @@ struct ServerMatchStats {
   std::uint64_t head_hits = 0;
   std::uint64_t kills = 0;
   std::uint64_t rewound_steps = 0;    // summed over shots: how far back they were judged
+  std::uint64_t matches_begun = 0;
+  std::uint64_t matches_ended = 0;
+  std::uint64_t bots_added = 0;
 };
 
 struct Outgoing {
@@ -90,8 +115,13 @@ class ServerMatch {
   std::vector<ConnId> take_disconnects();
 
   const World& world() const { return world_; }
-  std::size_t players() const;
+  std::size_t players() const;  // people (connections) seated
+  std::size_t bots() const;
   int health(std::size_t seat) const { return health_.at(seat); }
+  bool is_bot(std::size_t seat) const { return occupant_.at(seat) == Occupant::Bot; }
+  MatchPhase phase() const { return phase_; }
+  std::uint32_t phase_end() const { return phase_end_; }
+  const SeatScore& score(std::size_t seat) const { return rows_.at(seat); }
   const ServerMatchStats& stats() const { return stats_; }
 
  private:
@@ -108,6 +138,20 @@ class ServerMatch {
   void broadcast(const GameEvent& e);
   void queue_event(Client& c, const GameEvent& e);
   Client* client_at(std::size_t seat);
+  void manage_bots();
+  void add_bot(std::size_t seat);
+  void remove_bot(std::size_t seat);
+  void seat_player(std::size_t seat);
+  void free_seat(std::size_t seat);
+  void update_phase(std::uint32_t next);
+  void begin_match(std::uint32_t next);
+  void end_match(std::uint32_t next);
+  void wait_for_players();
+  void bump_row(std::size_t seat);
+  void bump_phase();
+  std::size_t seated() const;
+
+  enum class Occupant : std::uint8_t { Empty, Human, Bot };
 
   struct Past {  // everyone's feet after one step
     std::uint32_t step = 0;
@@ -126,6 +170,16 @@ class ServerMatch {
   std::vector<std::uint32_t> respawn_step_;   // per seat, while down
   std::vector<std::uint32_t> next_fire_;      // per seat: the first step the rifle is ready
   std::array<Past, 32> past_;
+  std::vector<Occupant> occupant_;                 // per seat
+  std::vector<std::unique_ptr<WanderBot>> brains_;  // per seat, for bots
+  std::vector<SeatScore> rows_;                    // per seat
+  MatchPhase phase_ = MatchPhase::Waiting;
+  std::uint32_t phase_end_ = 0;
+  // Versions: each change to the phase or a row takes the next number, and a
+  // client is sent what is newer than the update it last confirmed.
+  // version_ starts at 1 so a newcomer is always told the phase and limits.
+  std::uint32_t version_ = 1;
+  std::vector<std::uint32_t> row_version_;
   std::vector<Outgoing> outgoing_;
   std::vector<ConnId> disconnects_;
   std::vector<std::uint32_t> strikes_conn_, strikes_count_;  // malformed counts for unseated connections

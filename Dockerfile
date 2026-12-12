@@ -33,4 +33,4 @@ USER 65534:65534
 EXPOSE 7777/udp
 ENTRYPOINT ["cf_server"]
 # Health: GET /healthz on 127.0.0.1:8080 inside the container (deploy/stack/).
-CMD ["--port", "7777", "--level", "levels/box.level", "--seats", "8", "--health-port", "8080"]
+CMD ["--port", "7777", "--level", "levels/box.level", "--seats", "8", "--fill", "8", "--health-port", "8080"]

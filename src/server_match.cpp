@@ -25,7 +25,12 @@ struct ServerMatch::Client {
   bool any_input = false;
   std::uint32_t next_seq = 1;
   std::uint32_t acked = 0;
-  std::array<std::pair<std::uint32_t, net::Snapshot>, kSentHistory> sent{};  // (seq, snapshot) by seq mod
+  struct Sent {
+    std::uint32_t seq = 0;
+    net::Snapshot others;
+    std::uint32_t version = 0;  // the match version it carried everything up to
+  };
+  std::array<Sent, kSentHistory> sent{};  // by seq mod
   std::uint32_t malformed = 0;
   struct Queued {
     std::uint16_t id = 0;
@@ -44,6 +49,10 @@ ServerMatch::ServerMatch(const Level& level, const ServerMatchConfig& config)
   health_.assign(config.seats, 0);
   respawn_step_.assign(config.seats, 0);
   next_fire_.assign(config.seats, 0);
+  occupant_.assign(config.seats, Occupant::Empty);
+  brains_.resize(config.seats);
+  rows_.assign(config.seats, SeatScore{});
+  row_version_.assign(config.seats, 0);
   for (auto& p : past_) {
     p.feet.resize(config.seats);
     p.present.resize(config.seats);
@@ -81,6 +90,121 @@ void ServerMatch::place_at_spawn(std::size_t seat) {
 ServerMatch::~ServerMatch() = default;
 
 std::size_t ServerMatch::players() const { return clients_.size(); }
+
+std::size_t ServerMatch::bots() const {
+  return static_cast<std::size_t>(std::count(occupant_.begin(), occupant_.end(), Occupant::Bot));
+}
+
+std::size_t ServerMatch::seated() const {
+  return static_cast<std::size_t>(config_.seats - static_cast<std::size_t>(
+                                                      std::count(occupant_.begin(), occupant_.end(), Occupant::Empty)));
+}
+
+void ServerMatch::bump_row(std::size_t seat) { row_version_[seat] = ++version_; }
+void ServerMatch::bump_phase() { ++version_; }
+
+// A seat just taken: in the world at a spawn point, or, on the end screen,
+// out of it until the next match.
+void ServerMatch::seat_player(std::size_t seat) {
+  const auto next = static_cast<std::uint32_t>(world_.steps());
+  rows_[seat] = SeatScore{true, occupant_[seat] == Occupant::Bot, 0, 0};
+  bump_row(seat);
+  if (phase_ == MatchPhase::Ended) {
+    world_.set_active(seat, false);
+    health_[seat] = 0;
+    respawn_step_[seat] = phase_end_;
+  } else {
+    place_at_spawn(seat);
+  }
+  next_fire_[seat] = next;
+  last_input_[seat] = Input{0, world_.player(seat).yaw, 0, 0};
+}
+
+void ServerMatch::free_seat(std::size_t seat) {
+  occupant_[seat] = Occupant::Empty;
+  brains_[seat].reset();
+  world_.set_active(seat, false);
+  health_[seat] = 0;
+  rows_[seat] = SeatScore{};
+  bump_row(seat);
+}
+
+void ServerMatch::add_bot(std::size_t seat) {
+  occupant_[seat] = Occupant::Bot;
+  ++stats_.bots_added;
+  brains_[seat] = std::make_unique<WanderBot>(config_.bot_seed * 1000003u + stats_.bots_added * 7919u + seat, level_);
+  seat_player(seat);
+}
+
+void ServerMatch::remove_bot(std::size_t seat) { free_seat(seat); }
+
+// Bots fill the match up to `fill` players while someone plays.
+void ServerMatch::manage_bots() {
+  const std::size_t humans = clients_.size();
+  const std::size_t want =
+      humans == 0 ? 0 : std::min(config_.seats, std::max(config_.fill, humans)) - humans;
+  std::size_t have = bots();
+  for (std::size_t s = config_.seats; s-- > 0 && have > want;)
+    if (occupant_[s] == Occupant::Bot) {
+      remove_bot(s);
+      --have;
+    }
+  for (std::size_t s = 0; s < config_.seats && have < want; ++s)
+    if (occupant_[s] == Occupant::Empty) {
+      add_bot(s);
+      ++have;
+    }
+}
+
+void ServerMatch::begin_match(std::uint32_t next) {
+  ++stats_.matches_begun;
+  phase_ = MatchPhase::Playing;
+  phase_end_ = config_.time_limit_steps ? next + config_.time_limit_steps : 0;
+  bump_phase();
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    if (occupant_[s] == Occupant::Empty || (rows_[s].kills == 0 && rows_[s].deaths == 0)) continue;
+    rows_[s].kills = rows_[s].deaths = 0;
+    bump_row(s);
+  }
+}
+
+// The end screen: everyone out of the world until the next match.
+void ServerMatch::end_match(std::uint32_t next) {
+  ++stats_.matches_ended;
+  phase_ = MatchPhase::Ended;
+  phase_end_ = next + config_.end_steps;
+  bump_phase();
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    if (occupant_[s] == Occupant::Empty) continue;
+    world_.set_active(s, false);
+    health_[s] = 0;
+    respawn_step_[s] = phase_end_;
+  }
+}
+
+void ServerMatch::wait_for_players() {
+  phase_ = MatchPhase::Waiting;
+  phase_end_ = 0;
+  bump_phase();
+}
+
+void ServerMatch::update_phase(std::uint32_t next) {
+  const bool enough = seated() >= 2;
+  switch (phase_) {
+    case MatchPhase::Waiting:
+      if (enough) begin_match(next);
+      break;
+    case MatchPhase::Playing:
+      if (!enough) wait_for_players();
+      else if (phase_end_ != 0 && static_cast<std::int32_t>(next - phase_end_) >= 0) end_match(next);
+      break;
+    case MatchPhase::Ended:
+      if (static_cast<std::int32_t>(next - phase_end_) < 0) break;
+      if (enough) begin_match(next);
+      else wait_for_players();
+      break;
+  }
+}
 
 ServerMatch::Client* ServerMatch::find(ConnId conn) {
   for (auto& c : clients_)
@@ -130,17 +254,25 @@ void ServerMatch::hello(ConnId conn, std::span<const std::uint8_t> data) {
   };
   if (h->version != kProtocolVersion) return refuse(RefuseReason::Version);
   if (!same_token(h->token, config_.token)) return refuse(RefuseReason::Token);
+  // A free seat; when there is none, the last bot's (a bot gives way to a person).
   std::size_t seat = 0;
-  while (seat < config_.seats && world_.player(seat).active) ++seat;
+  while (seat < config_.seats && occupant_[seat] != Occupant::Empty) ++seat;
+  if (seat == config_.seats) {
+    for (std::size_t s = config_.seats; s-- > 0;)
+      if (occupant_[s] == Occupant::Bot) {
+        remove_bot(s);
+        seat = s;
+        break;
+      }
+  }
   if (seat == config_.seats) return refuse(RefuseReason::Full);
 
   auto c = std::make_unique<Client>();
   c->conn = conn;
   c->seat = seat;
   c->pending.resize(config_.input_window);
-  place_at_spawn(seat);
-  next_fire_[seat] = static_cast<std::uint32_t>(world_.steps());
-  last_input_[seat] = Input{0, world_.player(seat).yaw, 0, 0};
+  occupant_[seat] = Occupant::Human;
+  seat_player(seat);
   Welcome w;
   w.seat = static_cast<std::uint8_t>(seat);
   w.seats = static_cast<std::uint8_t>(config_.seats);
@@ -182,9 +314,9 @@ void ServerMatch::inputs(Client& c, std::span<const std::uint8_t> data) {
 void ServerMatch::on_disconnect(ConnId conn) {
   auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto& c) { return c->conn == conn; });
   if (it == clients_.end()) return;
-  world_.set_active((*it)->seat, false);
-  health_[(*it)->seat] = 0;
+  const std::size_t seat = (*it)->seat;
   clients_.erase(it);
+  free_seat(seat);
 }
 
 void ServerMatch::step() {
@@ -201,9 +333,24 @@ void ServerMatch::step() {
     slot.reset();
     inputs[c->seat] = last_input_[c->seat];
   }
-  fire(inputs, now);
+  // Bots see everyone where they are now.
+  std::vector<SeenPlayer> seen;
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    if (occupant_[s] != Occupant::Bot) continue;
+    if (world_.player(s).active) {
+      seen.clear();
+      for (std::size_t o = 0; o < config_.seats; ++o)
+        if (o != s && world_.player(o).active) seen.push_back({o, world_.player(o)});
+      last_input_[s] = brains_[s]->think(world_.player(s), seen, &world_);
+      last_input_[s].view_delay = 0;
+    }
+    inputs[s] = last_input_[s];
+  }
+  if (phase_ != MatchPhase::Ended) fire(inputs, now);
   world_.step(inputs);
   respawns(now + 1);
+  manage_bots();
+  update_phase(now + 1);
   record_history(now);
   if (world_.steps() % config_.steps_per_update == 0) send_updates();
 }
@@ -294,13 +441,28 @@ void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
       world_.set_active(h.victim, false);
       respawn_step_[h.victim] = now + 1 + kRespawnSteps;
       broadcast({EventType::Kill, static_cast<std::uint8_t>(h.shooter), static_cast<std::uint8_t>(h.victim), 0, h.head});
+      if (phase_ == MatchPhase::Playing) {
+        SeatScore& k = rows_[h.shooter];
+        SeatScore& v = rows_[h.victim];
+        if (k.kills < 255) ++k.kills;
+        if (v.deaths < 255) ++v.deaths;
+        bump_row(h.shooter);
+        bump_row(h.victim);
+      }
     }
   }
+  // Every take-down of the step counts before the limit is checked.
+  if (phase_ == MatchPhase::Playing && config_.score_limit != 0)
+    for (std::size_t s = 0; s < config_.seats; ++s)
+      if (occupant_[s] != Occupant::Empty && rows_[s].kills >= config_.score_limit) {
+        end_match(now + 1);
+        break;
+      }
 }
 
 void ServerMatch::respawns(std::uint32_t next) {
-  for (auto& c : clients_) {
-    const std::size_t s = c->seat;
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    if (occupant_[s] == Occupant::Empty) continue;
     if (world_.player(s).active || static_cast<std::int32_t>(next - respawn_step_[s]) < 0) continue;
     place_at_spawn(s);
     next_fire_[s] = next;
@@ -344,19 +506,31 @@ void ServerMatch::send_updates() {
     }
     m.shots = std::move(c->shots);
     c->shots.clear();
+    // The match: what changed since the update this client last confirmed.
+    const auto& confirmed = c->sent[c->acked % kSentHistory];
+    const std::uint32_t known = c->acked != 0 && confirmed.seq == c->acked ? confirmed.version : 0;
+    if (version_ > known) {  // version_ is the newest of the phase's and every row's
+      MatchInfo info;
+      info.phase = phase_;
+      info.phase_end = phase_end_;
+      info.score_limit = config_.score_limit;
+      for (std::size_t s = 0; s < config_.seats; ++s)
+        if (row_version_[s] > known) info.rows.emplace_back(static_cast<std::uint8_t>(s), rows_[s]);
+      m.match = std::move(info);
+    }
     for (const auto& e : all)
       if (e.id != c->seat + 1) m.others.push_back(e);
     const net::Snapshot* baseline = nullptr;
     const auto& entry = c->sent[c->acked % kSentHistory];
-    if (c->acked != 0 && entry.first == c->acked && m.seq - c->acked < 64) {
-      baseline = &entry.second;
+    if (c->acked != 0 && entry.seq == c->acked && m.seq - c->acked < 64) {
+      baseline = &entry.others;
       m.baseline_seq = c->acked;
     }
     auto bytes = encode(m, baseline);
     ++stats_.updates_sent;
     stats_.update_bytes += bytes.size();
     outgoing_.push_back({c->conn, false, std::move(bytes)});
-    c->sent[m.seq % kSentHistory] = {m.seq, std::move(m.others)};
+    c->sent[m.seq % kSentHistory] = {m.seq, std::move(m.others), version_};
   }
 }
 

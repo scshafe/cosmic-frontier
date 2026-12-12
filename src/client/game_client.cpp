@@ -377,6 +377,14 @@ void GameClient::take_news() {
       cue(Sound::Down);
     }
   }
+  if (m.phase() != phase_seen_) {
+    if (m.phase() == MatchPhase::Ended) {
+      const auto w = winners(m.scores());
+      cue(std::find(w.begin(), w.end(), me) != w.end() ? Sound::Won : Sound::Over);
+      downed_by_.reset();
+    }
+    phase_seen_ = m.phase();
+  }
   if (m.down() != was_down_) {
     if (was_down_) {
       cue(Sound::Back);
@@ -393,6 +401,7 @@ void GameClient::take_news() {
 void GameClient::update(Micros now, const InputFrame& input) {
   now_ = now;
   held_ = input.held;
+  show_board_ = input.scoreboard;
   fire_ = input.fire;
   auto& m = host_.match();
   if (m.state() == ClientMatch::State::Playing && !aim_set_) {
@@ -462,11 +471,82 @@ RenderFrame GameClient::frame(float width, float height) const {
   return f;
 }
 
+std::vector<std::size_t> standings(const std::vector<SeatScore>& rows) {
+  std::vector<std::size_t> order;
+  for (std::size_t s = 0; s < rows.size(); ++s)
+    if (rows[s].present) order.push_back(s);
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    if (rows[a].kills != rows[b].kills) return rows[a].kills > rows[b].kills;
+    return rows[a].deaths < rows[b].deaths;
+  });
+  return order;
+}
+
+std::vector<std::size_t> winners(const std::vector<SeatScore>& rows) {
+  auto order = standings(rows);
+  if (order.empty()) return order;
+  const SeatScore& top = rows[order.front()];
+  std::erase_if(order, [&](std::size_t s) { return rows[s].kills != top.kills || rows[s].deaths != top.deaths; });
+  return order;
+}
+
+namespace {
+
+std::string clock_text(double seconds) {
+  const int s = std::max(0, static_cast<int>(std::ceil(seconds)));
+  char buf[16];
+  std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
+  return buf;
+}
+
+// "You", "Blue", "You and Blue", "Blue, Green and You".
+std::string names(const std::vector<std::size_t>& seats, std::size_t me) {
+  std::string out;
+  for (std::size_t i = 0; i < seats.size(); ++i) {
+    if (i > 0) out += i + 1 == seats.size() ? " and " : ", ";
+    out += seats[i] == me ? "You" : seat_name(seats[i]);
+  }
+  return out;
+}
+
+}  // namespace
+
 Hud GameClient::hud() const {
   Hud h;
   for (const auto& l : feed_) h.feed.push_back(l.text);
   const ClientMatch& m = host_.match();
-  if (m.state() == ClientMatch::State::Playing && m.down()) {
+  if (m.state() != ClientMatch::State::Playing) return h;
+  const auto& rows = m.scores();
+  const std::size_t me = m.seat();
+  const double left = static_cast<double>(static_cast<std::int32_t>(m.phase_end() - m.server_step())) / kStepsPerSecond;
+  const bool ended = m.phase() == MatchPhase::Ended;
+
+  if (m.phase() == MatchPhase::Waiting) {
+    h.corner = "Waiting for another player";
+  } else if (m.phase() == MatchPhase::Playing && me < rows.size()) {
+    const auto order = standings(rows);
+    const int mine = rows[me].kills;
+    const int best = order.empty() ? 0 : rows[order.front()].kills;
+    char buf[96];
+    const std::string limit = m.score_limit() ? " of " + std::to_string(m.score_limit()) : "";
+    const bool tied = std::any_of(order.begin(), order.end(),
+                                  [&](std::size_t s) { return s != me && rows[s].kills == mine; });
+    if (mine >= best)
+      std::snprintf(buf, sizeof buf, "You %d%s, %s", mine, limit.c_str(), tied ? "tied for the lead" : "leading");
+    else
+      std::snprintf(buf, sizeof buf, "You %d  |  Leader %d%s", mine, best, limit.c_str());
+    h.corner = buf;
+    if (m.phase_end() != 0) h.corner += "  |  " + clock_text(left);
+  }
+
+  if (ended) {
+    const auto w = winners(rows);
+    std::string head;
+    if (w.empty()) head = "Match over";
+    else if (w.size() == 1) head = w[0] == me ? "You win!" : seat_name(w[0]) + " wins";
+    else head = "Draw: " + names(w, me);
+    h.centre = head + "\nNext match in " + std::to_string(std::max(0, static_cast<int>(std::ceil(left)))) + " s";
+  } else if (m.down()) {
     char buf[96];
     const double secs = static_cast<double>(m.respawn_in()) / kStepsPerSecond;
     if (downed_by_)
@@ -474,6 +554,19 @@ Hud GameClient::hud() const {
     else
       std::snprintf(buf, sizeof buf, "Taken down. Back in %.1f s", secs);
     h.centre = buf;
+  }
+
+  if (ended || show_board_) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%-16s %10s %10s", "Player", "Take-downs", "Times down");
+    h.board.push_back(buf);
+    for (std::size_t s : standings(rows)) {
+      std::string name = seat_name(s);
+      if (s == me) name += " (you)";
+      else if (rows[s].bot) name += " (bot)";
+      std::snprintf(buf, sizeof buf, "%-16s %10d %10d", name.c_str(), rows[s].kills, rows[s].deaths);
+      h.board.push_back(buf);
+    }
   }
   return h;
 }

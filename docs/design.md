@@ -620,6 +620,34 @@ How they are measured:
 5. **A match with a score.** Free-for-all to 15 or 10 minutes, scoreboard,
    end screen; through netplay-kit's lobby and home page once the hosting
    change (decision 7) has landed there; server-side bots fill seats.
+   **Scoring built** (on cf_server, before the lobby):
+   - *The match* (`server_match.hpp`; `MatchPhase` in `protocol.hpp`). With
+     fewer than two players it waits, and take-downs then are not counted.
+     With two or more, a match begins: each take-down is a point; first to 15
+     or the most after 10 minutes wins. Level on points, fewer times taken
+     down wins; level on both, the win is shared. Then 15 seconds of end
+     screen, with everyone out of the world and no one firing, and the next
+     match, everyone back at the spawn points with the scores at zero.
+   - *Whose score:* a seat's. A player who leaves takes their score with
+     them; a newcomer starts at zero (and, on the end screen, waits for the
+     next match). Reconnecting into one's seat comes with netplay-kit's
+     seats (its decision 0006).
+   - *Server-side bots* (`--fill N`): while anyone plays, the server fills
+     the match with bots up to N players, with cf_bot's brain, seeing everyone
+     where they are now (the reaction time and wandering aim keep them
+     beatable). A person who joins a full match takes a bot's seat; the bots
+     leave with the last person. The deploy fills to 8.
+   - *On the wire:* updates carry the phase, the limits and only the
+     scoreboard rows that changed since the update the player last confirmed
+     (each row its whole value, so a repeat does no harm). Protocol version 4.
+     About 4% more bytes to each player while fighting (50 B/s at 8 players).
+   - *In the app:* the score and the clock top right ("You 3 | Leader 5 of
+     15 | 7:42"), Tab for the scoreboard (take-downs, times down, bots
+     marked), the end screen (who won, when the next match begins, the
+     scoreboard), and a sound for winning or not.
+   - *Fixed on the way:* a player joining while another was down could be
+     given the down player's seat (the seat looked free while its player was
+     out of the world).
 6. **Your choices.** Boost (decision 2), the pickup projectile weapon
    (decision 4), the setting's look for a second level (decision 1), team
    deathmatch, characters (decision 6). Move the network mode to netplay-kit.

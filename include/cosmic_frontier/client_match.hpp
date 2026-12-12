@@ -105,6 +105,15 @@ class ClientMatch {
   bool down() const { return down_; }
   int respawn_in() const { return respawn_in_; }
 
+  // The match as the server last said: its phase, the step that phase ends
+  // at (0: no end), the score limit (0: none), and a row per seat. The step
+  // the server is at, as far as this client knows: the newest update's.
+  MatchPhase phase() const { return phase_; }
+  std::uint32_t phase_end() const { return phase_end_; }
+  int score_limit() const { return score_limit_; }
+  const std::vector<SeatScore>& scores() const { return rows_; }
+  std::uint32_t server_step() const { return newest_step_ + 1; }
+
   // Others' shots and the hits and kills received since the last call.
   std::vector<ShotEvent> take_shots();
   std::vector<GameEvent> take_events();
@@ -162,6 +171,10 @@ class ClientMatch {
   bool respawned_ = false;  // the next own state is the respawn, not a misprediction
   int respawn_in_ = 0;
   std::uint16_t next_event_id_ = 0;
+  MatchPhase phase_ = MatchPhase::Waiting;
+  std::uint32_t phase_end_ = 0;
+  int score_limit_ = 0;
+  std::vector<SeatScore> rows_;
   std::vector<ShotEvent> shots_;
   std::vector<GameEvent> events_;
   std::vector<Predicted> predicted_;

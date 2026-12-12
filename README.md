@@ -38,7 +38,8 @@ open build/CosmicFrontier.app
 
 It asks for the server (`host:7777`) and the match token, and remembers both.
 Click in the window to aim with the mouse, Esc to let go of it; WASD or the
-arrow keys move, Space jumps, the left mouse button fires, Cmd-Q quits. Setting `CF_SERVER` and
+arrow keys move, Space jumps, the left mouse button fires, Tab shows the
+scoreboard, Cmd-Q quits. Setting `CF_SERVER` and
 `CF_MATCH_TOKEN` skips the question (run the executable inside the bundle).
 
 ## License

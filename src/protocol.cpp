@@ -279,6 +279,21 @@ std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseli
       w.write_bool(e.head);
     }
   }
+  w.write_bool(m.match.has_value());
+  if (m.match) {
+    w.write(static_cast<std::uint32_t>(m.match->phase), 2);
+    w.write(m.match->phase_end, 32);
+    w.write(m.match->score_limit, 8);
+    w.write_varint(static_cast<std::uint32_t>(m.match->rows.size()));
+    for (const auto& [seat, row] : m.match->rows) {
+      w.write(seat, kSeatBits);
+      w.write_bool(row.present);
+      if (!row.present) continue;
+      w.write_bool(row.bot);
+      w.write(row.kills, 8);
+      w.write(row.deaths, 8);
+    }
+  }
   return w.finish();
 }
 
@@ -335,6 +350,28 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
       e.head = r.read_bool();
       m.events.push_back(e);
     }
+  }
+  if (r.read_bool()) {
+    MatchInfo info;
+    const std::uint32_t phase = r.read(2);
+    if (phase > static_cast<std::uint32_t>(MatchPhase::Ended)) return std::nullopt;
+    info.phase = static_cast<MatchPhase>(phase);
+    info.phase_end = r.read(32);
+    info.score_limit = static_cast<std::uint8_t>(r.read(8));
+    const std::uint32_t n = r.read_varint();
+    if (!r.ok() || n > kMaxPlayers) return std::nullopt;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      const auto seat = static_cast<std::uint8_t>(r.read(kSeatBits));
+      SeatScore row;
+      row.present = r.read_bool();
+      if (row.present) {
+        row.bot = r.read_bool();
+        row.kills = static_cast<std::uint8_t>(r.read(8));
+        row.deaths = static_cast<std::uint8_t>(r.read(8));
+      }
+      info.rows.emplace_back(seat, row);
+    }
+    m.match = std::move(info);
   }
   if (!r.ok() || r.remaining() >= 8) return std::nullopt;
   return m;
