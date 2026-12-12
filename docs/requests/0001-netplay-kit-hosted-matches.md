@@ -1,9 +1,22 @@
 # Request 0001 to netplay-kit: host a match that is not a rollback match
 
-Status: draft, for the owner session to take to netplay-kit's agent
-(cosmic-frontier decision 7, "C: split"). Written against netplay-kit
-`74fded0c8a751884cbec64b82a994259d5be94ee` (its `main` on 2026-12-12), the
-commit this repository pins.
+Status: **done**, netplay-kit #31 (merge `6fb5f63b664e`, 2026-12-12; its
+issue #30, decision 0008), pinned here since. Written against netplay-kit
+`74fded0c8a751884cbec64b82a994259d5be94ee` (its `main` on 2026-12-12) for the
+owner session to take to netplay-kit's agent (cosmic-frontier decision 7,
+"C: split").
+
+## What was built, against what was asked
+
+| Asked | Built in netplay-kit #31 |
+| --- | --- |
+| 1. A `HostedMatch` interface with these calls, a `MatchFactory` beside `SimulationFactory`, exactly one set, `run(MatchFactory)` | As asked (`include/npk/gameserver/hosted_match.hpp`); `create()` refuses both or neither; the rollback match behind a `RollbackMatch` adapter, ledgefall unchanged |
+| Joining a running match is the match's answer | As asked: the server no longer refuses a join after the start; the rollback adapter keeps its refusal |
+| 2. Up to 64 seats, `NPK_MAX_SEATS` in the game server and the lobby | As asked: `GameServerConfig::max_seats` (default 16, at most 64), `NPK_MAX_SEATS` in both |
+| 3. The loop wakes when the match needs it | As asked: `HostedMatch::next_wake()`, `GameServer::next_wake()`; the loop waits until then, at most 2 ms. A wake under a millisecond away polls (the socket waits in whole ms) |
+| Not asked (side note): delayed acknowledgements | Not built. With the game server, the transport is updated whenever a packet arrives, so acknowledgement-only packets go out as before; cf_server's own host avoided them by updating only at step times. Measured in the milestone 5 lobby PR |
+
+Nothing in it differs from the request.
 
 ## In short
 

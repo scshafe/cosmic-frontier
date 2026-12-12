@@ -4,8 +4,8 @@
 # together, in a PR of their own.
 include(FetchContent)
 
-set(CF_NPK_COMMIT 74fded0c8a751884cbec64b82a994259d5be94ee)  # main, 2026-12-07 (Merge #28)
-set(CF_NPK_SHA256 26aa889de612b0303569f2fdf44cac289ddb5a33c4e9822009858e844185d757)
+set(CF_NPK_COMMIT 6fb5f63b664e16bfdc6fb47a0a75fd32fdcc5228)  # main, 2026-12-12 (Merge #31: HostedMatch)
+set(CF_NPK_SHA256 19a5485ff87863a435085120912fb61a9729a8be29e601e0d0e1adde1e2efb3f)
 
 FetchContent_Declare(
   netplay_kit

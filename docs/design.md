@@ -363,7 +363,7 @@ interfaces, nothing else.
 | Need | From | Notes |
 | --- | --- | --- |
 | Physics: movement against the level, line checks for shots, later moving objects | Jolt Physics, `FetchContent` at a pinned commit (today `v5.7.0`, `cf16769b`) | MIT. `CharacterVirtual` is the player body: walls you slide along, steps, slopes, sticking to the floor going down |
-| UDP connection, handshake, reliable and unreliable channels, round trip and clock sync, simulated lossy network for tests | netplay-kit `transport`, pinned commit (today `74fded0c`) | Used as it is |
+| UDP connection, handshake, reliable and unreliable channels, round trip and clock sync, simulated lossy network for tests | netplay-kit `transport`, pinned commit (today `6fb5f63b`) | Used as it is |
 | Lobby, rooms, join tokens, game-server registration, results, home page, Docker images, deploy | netplay-kit, after the change asked for in decision 7 | Until then, the server is started with one match and players connect by address |
 | Renderer | ours | First version: flat-shaded boxes and capsules, one shader, one draw per kind of shape, no textures, no shadows. A few hundred lines |
 | Level format | ours | First version (`include/cosmic_frontier/level.hpp`): a text file listing boxes (centre and size in whole centimetres, rotation in whole degrees, colour, solid or not) and spawn points. Integers only, so every platform reads the same world. A box may be tilted, which is how ramps are made. The same file makes Jolt's static bodies and the renderer's boxes. A level editor waits until levels outgrow hand editing |

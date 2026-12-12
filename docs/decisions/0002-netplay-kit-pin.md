@@ -14,10 +14,17 @@ once it has settled.
 ## Decision
 
 - netplay-kit comes in with CMake `FetchContent` (`cmake/NetplayKit.cmake`) as
-  the GitHub archive of one commit, checked against its SHA-256:
-  `74fded0c8a751884cbec64b82a994259d5be94ee` (main, 2026-12-07, "Merge #28"),
-  archive hash `26aa889de612b0303569f2fdf44cac289ddb5a33c4e9822009858e844185d757`.
-  Bumped in a PR of its own, commit and hash together.
+  the GitHub archive of one commit, checked against its SHA-256. Bumped in a
+  PR of its own, commit and hash together.
+  - `74fded0c8a751884cbec64b82a994259d5be94ee` (main, 2026-12-07, "Merge #28"),
+    archive hash `26aa889de612b0303569f2fdf44cac289ddb5a33c4e9822009858e844185d757`:
+    milestones 2 to 5's scoring.
+  - Now `6fb5f63b664e16bfdc6fb47a0a75fd32fdcc5228` (main, 2026-12-12, "Merge #31:
+    Game server: host any match behind HostedMatch, up to 64 seats, wake on
+    time"), archive hash
+    `19a5485ff87863a435085120912fb61a9729a8be29e601e0d0e1adde1e2efb3f`: what
+    request 0001 (`docs/requests/`) asked for, for the lobby part of
+    milestone 5. The transport is unchanged between the two.
 - Its own CMake project is not built here (it builds the lobby, examples and
   tests). This repository compiles `src/transport/*.cpp` into a static library
   `npk_transport`, as ledgefall compiles its client side. The sources are found
