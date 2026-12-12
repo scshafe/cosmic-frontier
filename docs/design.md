@@ -560,6 +560,11 @@ How they are measured:
    match token and remembers them. `CosmicFrontier --check` renders one
    frame off screen and checks it is not blank; CI's macOS job builds the app
    and runs that. No one has seen it on a screen yet: this PC has no Mac.
+   **Deploy side built:** `deploy/stack/` (a userspace Tailscale sidecar
+   `cosmic-frontier` and `cf_server` in its namespace on UDP 7777, a
+   `/healthz` answered by the game loop) and the runner lane
+   (`.github/workflows/deploy.yml`), as ledgefall's. The match token now also
+   takes the deploy host's generated form (protocol version 2).
 4. **Shooting.** The hitscan rifle, health, the server's rewind check, hit
    markers, death and respawn, simple sounds, crosshair. Bots aim and shoot.
 5. **A match with a score.** Free-for-all to 15 or 10 minutes, scoreboard,
@@ -575,9 +580,10 @@ How they are measured:
 ## What I need from the owner session
 
 - Answers to the decisions above (or "all picks").
-- At milestone 3: the server image deployed on the PC's tailnet node with UDP
-  open to the players (the node's grant, as in netplay-kit's design, "Network
-  path"), and two Macs to try it on.
+- At milestone 3: the infra side of the deploy (`deploy/stack/README.md`,
+  "What the host has": host.conf, `tag:cosmic-frontier` with UDP 7777, the
+  keys, the runner labelled `cosmic-frontier-prod`), and two Macs to try it
+  on.
 - At milestone 5: netplay-kit's change to host a non-rollback match, taken to
   that project's agent (I will write the request with the exact interface).
 - Not blocking, found at milestone 2: netplay-kit's transport sends an
