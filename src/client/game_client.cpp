@@ -112,7 +112,7 @@ constexpr Micros kMarkerLife = 160'000;
 constexpr Micros kHurtLife = 320'000;
 constexpr Micros kFeedLife = 6'000'000;
 constexpr std::size_t kFeedLines = 5;
-const std::array<float, 3> kMuzzleInView{0.20f, -0.17f, -0.78f};  // right, down, ahead of the eye
+const std::array<float, 3> kMuzzleInView{0.16f, -0.15f, -0.82f};  // right, down, ahead of the eye
 
 void set_scene(RenderFrame& f) {
   f.sky = {0.035f, 0.045f, 0.08f};
@@ -224,11 +224,11 @@ void hit_marker(Overlay& o, float alpha, bool head) {
 
 // The rifle held in view (cam: view space to world), and its flash.
 void add_view_rifle(RenderFrame& f, const Mat4& cam, bool flash) {
-  f.boxes.push_back({cam * translation(0.20f, -0.20f, -0.45f) * scaling(0.07f, 0.09f, 0.62f), rgb(0x2a2f36)});
-  f.boxes.push_back({cam * translation(0.20f, -0.135f, -0.32f) * scaling(0.03f, 0.04f, 0.16f), rgb(0x3d444d)});
+  f.boxes.push_back({cam * translation(0.16f, -0.16f, -0.53f) * scaling(0.04f, 0.05f, 0.56f), rgb(0x2a2f36)});
+  f.boxes.push_back({cam * translation(0.16f, -0.125f, -0.42f) * scaling(0.018f, 0.025f, 0.12f), rgb(0x3d444d)});
   if (flash)
     f.boxes.push_back({cam * translation(kMuzzleInView[0], kMuzzleInView[1], kMuzzleInView[2]) *
-                           scaling(0.09f, 0.09f, 0.09f),
+                           scaling(0.05f, 0.05f, 0.05f),
                        {1.0f, 0.9f, 0.6f, 1}, 1});
 }
 
