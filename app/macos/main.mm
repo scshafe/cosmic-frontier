@@ -323,7 +323,8 @@ std::string level_path() {
 static bool save_png(const char* path, const std::uint8_t* bgra, std::size_t w, std::size_t h) {
   CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
   CGContextRef ctx = CGBitmapContextCreate(const_cast<std::uint8_t*>(bgra), w, h, 8, w * 4, space,
-                                           kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+                                           static_cast<std::uint32_t>(kCGImageAlphaNoneSkipFirst) |
+                                               static_cast<std::uint32_t>(kCGBitmapByteOrder32Little));
   CGImageRef image = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
   bool ok = false;
   if (image) {
