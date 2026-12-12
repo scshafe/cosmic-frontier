@@ -635,7 +635,9 @@ How they are measured:
   (one number), or keep 200 ms and accept that for relayed friends. Built
   with 200 ms as decided until the owner says otherwise.
 - At milestone 5: netplay-kit's change to host a non-rollback match, taken to
-  that project's agent (I will write the request with the exact interface).
+  that project's agent: drafted in `docs/requests/0001-netplay-kit-hosted-matches.md`
+  (a hosted-match interface in its game server, up to 64 seats, the loop
+  waking when a match needs it).
 - Not blocking, found at milestone 2: netplay-kit's transport sends an
   acknowledgement-only packet each time it is updated after receiving
   anything, so a server that receives 60 input packets a second from a player
