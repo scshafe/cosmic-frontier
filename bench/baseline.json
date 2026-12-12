@@ -1,0 +1,33 @@
+{
+  "note": "cf_loadtest on the machine that wrote it; bytes are exact, times are not",
+  "runs": [
+    {
+      "players": 8,
+      "seconds": 20,
+      "down_payload": 1530.0,
+      "down_udp": 3092.0,
+      "down_wire": 7382.6,
+      "up_payload": 1362.5,
+      "up_udp": 2557.3,
+      "up_wire": 5437.9,
+      "step_us_median": 23.8,
+      "step_us_p99": 37.1,
+      "corrections_per_player_s": 0.9,
+      "inputs_missing_pct": 0.0
+    },
+    {
+      "players": 64,
+      "seconds": 10,
+      "down_payload": 8361.1,
+      "down_udp": 9924.2,
+      "down_wire": 14218.4,
+      "up_payload": 1358.6,
+      "up_udp": 2553.2,
+      "up_wire": 5433.2,
+      "step_us_median": 828.9,
+      "step_us_p99": 1058.5,
+      "corrections_per_player_s": 7.967,
+      "inputs_missing_pct": 0.0
+    }
+  ]
+}

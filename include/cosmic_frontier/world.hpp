@@ -48,6 +48,7 @@ struct PlayerState {
   std::uint16_t yaw = 0;
   std::int16_t pitch = 0;
   bool on_ground = false;
+  bool active = true;  // an inactive seat is not simulated, not solid, and not sent
 };
 
 // The unit vector a yaw looks along, horizontally (x, z).
@@ -62,8 +63,26 @@ class World {
   World(const World&) = delete;
   World& operator=(const World&) = delete;
 
-  // One step. inputs.size() must equal player_count().
+  // One step. inputs.size() must equal player_count(). Active players move in
+  // seat order; inactive seats' inputs are ignored.
   void step(std::span<const Input> inputs);
+
+  // Moves one player by one step without advancing steps(): the client's
+  // prediction of its own player. step() is step_player for every active
+  // seat in order, then ++steps().
+  void step_player(std::size_t seat, const Input& input);
+
+  // Puts a player into a state: position, velocity, yaw and pitch, and its
+  // contacts are found again at that position (on_ground follows from them).
+  // A player's future depends only on this state, its inputs and the world
+  // around it, which is what lets the client replay its inputs from a state
+  // the server sent. With contacts = false only the position and velocity are
+  // set (cheap; for other players that are only obstacles to the client).
+  void set_player(std::size_t seat, const PlayerState& state, bool contacts = true);
+
+  // Takes a seat out of the world or puts it back at its spawn point.
+  void set_active(std::size_t seat, bool active);
+  void respawn(std::size_t seat);
 
   std::uint64_t steps() const { return steps_; }
   std::size_t player_count() const;

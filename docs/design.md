@@ -465,6 +465,26 @@ it exists the budget at 64 drops towards the 8-player figure for a level where
 you see a dozen others at a time. On the tailnet, WireGuard adds about 32 bytes
 a packet on top.
 
+**Measured at milestone 2** (`cf_loadtest`, wander bots in the box room, 20 ms
+delay, 5 ms jitter and 1% loss each way; Release build on this PC;
+`bench/baseline.json`):
+
+| What | 8 players | 64 players |
+| --- | --- | --- |
+| Server to each player, game payload | 1.53 KB/s | 8.36 KB/s |
+| Server to each player, on the wire | 7.38 KB/s | 14.2 KB/s |
+| Each player to server, game payload | 1.36 KB/s | 1.36 KB/s |
+| Each player to server, on the wire | 5.44 KB/s | 5.43 KB/s |
+| Server time per step, median (p99) | 24 µs (37 µs) | 0.81 ms (1.04 ms) |
+| Corrections of a player's own prediction | 0.9 a second | 8 a second (crowded: 64 bots in a 40 m room) |
+
+The game's own bytes are well inside budget. The wire figure is not what the
+estimate said: the transport sends about 90 packets a second to each player
+(30 updates and about 60 packets carrying only acknowledgements), and every
+packet costs 64 bytes of headers before any game data. Fixing that is a
+netplay-kit change (see "What I need from the owner session"); it would bring
+the 8-player wire figure to about 3.6 KB/s.
+
 How they are measured:
 
 - **`cf_loadtest`** (a test executable, milestone 2): one server and N bots in
@@ -507,6 +527,17 @@ How they are measured:
    token); the update format with deltas; client prediction and
    reconciliation; interpolation; the bot client; `cf_loadtest` with budgets in
    CI at 8 and 64; the server's Docker image.
+   **First half built** (the netcode, without sockets): `net/` (bit packing and
+   delta-coded snapshots, game-agnostic), the messages (`protocol.hpp`),
+   `ServerMatch` and `ClientMatch` (prediction, replay on correction, the
+   input-lead clock, interpolation of others), their hosts on netplay-kit's
+   transport (`host.hpp`), `cf_loadtest` and `scripts/bench`, and decision
+   `0002-netplay-kit-pin.md`. A player's state is exactly (position,
+   velocity): the world finds contacts again after rounding each step, so the
+   client's replay of its inputs from the server's state matches the server
+   bit for bit (`tests/movement_test.cpp`, `tests/netcode_test.cpp`). The
+   second half is the server and bot executables over UDP and the Docker
+   image.
 3. **First playable: two players walking in one box level over the real
    network path.** The Mac app: window, flat-shaded Metal renderer of the box
    level and capsule players, mouse look, WASD and jump, connect by address.
@@ -533,6 +564,15 @@ How they are measured:
   path"), and two Macs to try it on.
 - At milestone 5: netplay-kit's change to host a non-rollback match, taken to
   that project's agent (I will write the request with the exact interface).
+- Not blocking, found at milestone 2: netplay-kit's transport sends an
+  acknowledgement-only packet each time it is updated after receiving
+  anything, so a server that receives 60 input packets a second from a player
+  and sends 30 updates sends that player about 90 packets a second. Asked of
+  netplay-kit: an optional ack delay (for example, send an ack on its own only
+  when nothing else has gone to that peer for 30 ms, otherwise carry it in the
+  next packet), off by default so ledgefall is unchanged. It would cut this
+  game's packets from the server by two thirds and its wire bytes at 8 players
+  by about half.
 
 ## Not decided here
 

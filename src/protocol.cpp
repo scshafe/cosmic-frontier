@@ -1,0 +1,239 @@
+#include "cosmic_frontier/protocol.hpp"
+
+#include <cmath>
+
+#include "cosmic_frontier/net/bits.hpp"
+
+namespace cosmic_frontier {
+namespace {
+
+using net::BitReader;
+using net::BitWriter;
+
+constexpr int kPosBits = 18;      // others: 1/64 m
+constexpr int kOwnPosBits = 21;   // own: 1/512 m, within 2 km
+constexpr int kOwnVelBits = 16;   // own: 1/256 m/s, within 128 m/s
+constexpr int kBaselineBits = 6;  // baseline_seq = seq - (1..63)
+constexpr float kOthersPosScale = 64.0f;
+
+std::int32_t clamp_bits(std::int32_t v, int bits) {
+  const std::int32_t lim = 1 << (bits - 1);
+  return v < -lim ? -lim : v >= lim ? lim - 1 : v;
+}
+
+void put16(std::vector<std::uint8_t>& b, std::uint16_t v) {
+  b.push_back(static_cast<std::uint8_t>(v));
+  b.push_back(static_cast<std::uint8_t>(v >> 8));
+}
+void put32(std::vector<std::uint8_t>& b, std::uint32_t v) {
+  for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+std::uint16_t get16(std::span<const std::uint8_t> b, std::size_t at) {
+  return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
+}
+std::uint32_t get32(std::span<const std::uint8_t> b, std::size_t at) {
+  std::uint32_t v = 0;
+  for (int i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(b[at + i]) << (8 * i);
+  return v;
+}
+
+bool decode_header(BitReader& in, UpdateMsg& m) {
+  m.seq = in.read_varint();
+  const std::uint32_t back = in.read(kBaselineBits);
+  m.baseline_seq = back ? m.seq - back : 0;
+  m.last_step = in.read(32);
+  m.input_lead = static_cast<std::int8_t>(net::from_bits(in.read(8), 8));
+  m.has_own = in.read_bool();
+  if (back > m.seq || m.seq == 0) in.fail();
+  return in.ok();
+}
+
+}  // namespace
+
+const net::Schema& player_schema() {
+  static const net::Schema schema{{
+      {kPosBits, 7}, {kPosBits, 7}, {kPosBits, 7},  // x, y, z
+      {8, 0},                                       // yaw
+      {8, 0},                                       // pitch
+      {1, 0},                                       // on ground
+  }};
+  return schema;
+}
+
+net::Entity player_entity(std::size_t seat, const PlayerState& p) {
+  net::Entity e;
+  e.id = static_cast<std::uint16_t>(seat + 1);
+  for (int i = 0; i < 3; ++i)
+    e.values[i] = net::to_bits(clamp_bits(static_cast<std::int32_t>(std::lround(p.pos[i] * kOthersPosScale)), kPosBits),
+                               kPosBits);
+  e.values[3] = static_cast<std::uint32_t>(p.yaw >> 8);
+  e.values[4] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(p.pitch) >> 8) & 0xff;
+  e.values[5] = p.on_ground ? 1u : 0u;
+  return e;
+}
+
+PlayerState player_from_entity(const net::Entity& e) {
+  PlayerState p;
+  for (int i = 0; i < 3; ++i) p.pos[i] = static_cast<float>(net::from_bits(e.values[i], kPosBits)) / kOthersPosScale;
+  p.yaw = static_cast<std::uint16_t>(e.values[3] << 8);
+  p.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(e.values[4] << 8));
+  p.on_ground = e.values[5] != 0;
+  return p;
+}
+
+OwnState own_state(const PlayerState& p) {
+  OwnState o;
+  for (int i = 0; i < 3; ++i) {
+    o.pos[i] = clamp_bits(static_cast<std::int32_t>(std::lround(p.pos[i] / kPositionQuantum)), kOwnPosBits);
+    o.vel[i] = clamp_bits(static_cast<std::int32_t>(std::lround(p.vel[i] / kVelocityQuantum)), kOwnVelBits);
+  }
+  o.on_ground = p.on_ground;
+  return o;
+}
+
+PlayerState player_from_own(const OwnState& o, std::uint16_t yaw, std::int16_t pitch) {
+  PlayerState p;
+  for (int i = 0; i < 3; ++i) {
+    p.pos[i] = static_cast<float>(o.pos[i]) * kPositionQuantum;
+    p.vel[i] = static_cast<float>(o.vel[i]) * kVelocityQuantum;
+  }
+  p.on_ground = o.on_ground;
+  p.yaw = yaw;
+  p.pitch = pitch;
+  return p;
+}
+
+std::optional<MsgType> message_type(std::span<const std::uint8_t> msg) {
+  if (msg.empty() || msg[0] < 1 || msg[0] > 5) return std::nullopt;
+  return static_cast<MsgType>(msg[0]);
+}
+
+std::vector<std::uint8_t> encode(const Hello& m) {
+  std::vector<std::uint8_t> b{static_cast<std::uint8_t>(MsgType::Hello)};
+  put16(b, m.version);
+  b.insert(b.end(), m.token.begin(), m.token.end());
+  return b;
+}
+
+std::optional<Hello> decode_hello(std::span<const std::uint8_t> msg) {
+  if (msg.size() != 3 + kTokenBytes || msg[0] != static_cast<std::uint8_t>(MsgType::Hello)) return std::nullopt;
+  Hello m;
+  m.version = get16(msg, 1);
+  for (std::size_t i = 0; i < kTokenBytes; ++i) m.token[i] = msg[3 + i];
+  return m;
+}
+
+std::vector<std::uint8_t> encode(const Welcome& m) {
+  std::vector<std::uint8_t> b{static_cast<std::uint8_t>(MsgType::Welcome)};
+  put16(b, m.version);
+  b.push_back(m.seat);
+  b.push_back(m.seats);
+  put32(b, static_cast<std::uint32_t>(m.level_hash));
+  put32(b, static_cast<std::uint32_t>(m.level_hash >> 32));
+  put32(b, m.next_step);
+  b.push_back(m.steps_per_update);
+  return b;
+}
+
+std::optional<Welcome> decode_welcome(std::span<const std::uint8_t> msg) {
+  if (msg.size() != 18 || msg[0] != static_cast<std::uint8_t>(MsgType::Welcome)) return std::nullopt;
+  Welcome m;
+  m.version = get16(msg, 1);
+  m.seat = msg[3];
+  m.seats = msg[4];
+  m.level_hash = get32(msg, 5) | (static_cast<std::uint64_t>(get32(msg, 9)) << 32);
+  m.next_step = get32(msg, 13);
+  m.steps_per_update = msg[17];
+  if (m.seats == 0 || m.seats > kMaxPlayers || m.seat >= m.seats || m.steps_per_update == 0) return std::nullopt;
+  return m;
+}
+
+std::vector<std::uint8_t> encode_refused(RefuseReason why) {
+  return {static_cast<std::uint8_t>(MsgType::Refused), static_cast<std::uint8_t>(why)};
+}
+
+std::optional<RefuseReason> decode_refused(std::span<const std::uint8_t> msg) {
+  if (msg.size() != 2 || msg[0] != static_cast<std::uint8_t>(MsgType::Refused) || msg[1] < 1 || msg[1] > 3)
+    return std::nullopt;
+  return static_cast<RefuseReason>(msg[1]);
+}
+
+std::vector<std::uint8_t> encode(const InputsMsg& m) {
+  BitWriter w;
+  w.write(static_cast<std::uint8_t>(MsgType::Inputs), 8);
+  w.write_varint(m.ack);
+  w.write(m.first_step, 32);
+  w.write(static_cast<std::uint32_t>(m.inputs.size()), 4);
+  for (const Input& in : m.inputs) {
+    w.write(in.buttons, 8);
+    w.write(in.yaw, 16);
+    w.write(static_cast<std::uint16_t>(in.pitch), 16);
+  }
+  return w.finish();
+}
+
+std::optional<InputsMsg> decode_inputs(std::span<const std::uint8_t> msg) {
+  BitReader r(msg);
+  if (r.read(8) != static_cast<std::uint8_t>(MsgType::Inputs)) return std::nullopt;
+  InputsMsg m;
+  m.ack = r.read_varint();
+  m.first_step = r.read(32);
+  const std::uint32_t n = r.read(4);
+  if (!r.ok() || n == 0 || n > kMaxInputsPerPacket) return std::nullopt;
+  for (std::uint32_t i = 0; i < n; ++i) {
+    Input in;
+    in.buttons = static_cast<std::uint8_t>(r.read(8));
+    in.yaw = static_cast<std::uint16_t>(r.read(16));
+    in.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(r.read(16)));
+    if (in.pitch < -kPitchLimit || in.pitch > kPitchLimit) return std::nullopt;
+    m.inputs.push_back(in);
+  }
+  if (!r.ok() || r.remaining() >= 8) return std::nullopt;  // only padding may follow
+  return m;
+}
+
+std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseline) {
+  BitWriter w;
+  w.write(static_cast<std::uint8_t>(MsgType::Update), 8);
+  w.write_varint(m.seq);
+  w.write(m.baseline_seq ? m.seq - m.baseline_seq : 0, kBaselineBits);
+  w.write(m.last_step, 32);
+  w.write(net::to_bits(m.input_lead, 8), 8);
+  w.write_bool(m.has_own);
+  if (m.has_own) {
+    for (int i = 0; i < 3; ++i) w.write(net::to_bits(m.own.pos[i], kOwnPosBits), kOwnPosBits);
+    for (int i = 0; i < 3; ++i) w.write(net::to_bits(m.own.vel[i], kOwnVelBits), kOwnVelBits);
+    w.write_bool(m.own.on_ground);
+  }
+  net::encode_delta(player_schema(), baseline, m.others, w);
+  return w.finish();
+}
+
+std::optional<UpdateMsg> peek_update(std::span<const std::uint8_t> msg) {
+  BitReader r(msg);
+  if (r.read(8) != static_cast<std::uint8_t>(MsgType::Update)) return std::nullopt;
+  UpdateMsg m;
+  if (!decode_header(r, m)) return std::nullopt;
+  return m;
+}
+
+std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const net::Snapshot* baseline) {
+  BitReader r(msg);
+  if (r.read(8) != static_cast<std::uint8_t>(MsgType::Update)) return std::nullopt;
+  UpdateMsg m;
+  if (!decode_header(r, m)) return std::nullopt;
+  if ((m.baseline_seq != 0) != (baseline != nullptr)) return std::nullopt;
+  if (m.has_own) {
+    for (int i = 0; i < 3; ++i) m.own.pos[i] = net::from_bits(r.read(kOwnPosBits), kOwnPosBits);
+    for (int i = 0; i < 3; ++i) m.own.vel[i] = net::from_bits(r.read(kOwnVelBits), kOwnVelBits);
+    m.own.on_ground = r.read_bool();
+  }
+  auto others = net::decode_delta(player_schema(), baseline, r);
+  if (!others || !r.ok() || r.remaining() >= 8) return std::nullopt;
+  for (const auto& e : *others)
+    if (e.id == 0 || e.id > kMaxPlayers) return std::nullopt;
+  m.others = std::move(*others);
+  return m;
+}
+
+}  // namespace cosmic_frontier

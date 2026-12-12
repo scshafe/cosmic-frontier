@@ -124,6 +124,28 @@ std::variant<Level, LevelError> parse_level(std::string_view text) {
   return level;
 }
 
+std::uint64_t level_hash(const Level& level) {
+  std::uint64_t h = 14695981039346656037ull;
+  auto mix = [&h](std::int64_t v) {
+    for (int i = 0; i < 8; ++i) {
+      h ^= static_cast<std::uint8_t>(static_cast<std::uint64_t>(v) >> (8 * i));
+      h *= 1099511628211ull;
+    }
+  };
+  for (char c : level.name) mix(static_cast<unsigned char>(c));
+  mix(static_cast<std::int64_t>(level.boxes.size()));
+  for (const LevelBox& b : level.boxes) {
+    for (int i = 0; i < 3; ++i) mix(b.centre[i]), mix(b.size[i]);
+    mix(b.yaw), mix(b.pitch), mix(b.roll), mix(b.rgb), mix(b.solid);
+  }
+  mix(static_cast<std::int64_t>(level.spawns.size()));
+  for (const LevelSpawn& s : level.spawns) {
+    for (int i = 0; i < 3; ++i) mix(s.pos[i]);
+    mix(s.yaw);
+  }
+  return h;
+}
+
 std::variant<Level, LevelError> load_level(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
   if (!f) return LevelError{0, "cannot open " + path};

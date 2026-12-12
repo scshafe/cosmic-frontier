@@ -1,6 +1,7 @@
 // Movement on Jolt's CharacterVirtual: standing, walking, walls, jumping,
 // steps, the ramp and players blocking each other.
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 #include "check.hpp"
@@ -127,6 +128,61 @@ int main() {
     CHECK(w.player(0).pos[0] != w.player(2).pos[0] || w.player(0).pos[2] != w.player(2).pos[2]);
     run(w, std::vector<Input>(18, hold(0)), 120);
     for (std::size_t i = 0; i < 18; ++i) CHECK(w.player(i).pos[1] > -0.1f);
+  }
+  {  // A player put into another world's state continues exactly as it would
+     // have: what client reconciliation relies on. Checked from many states
+     // (walking, in the air, on the ramp, against a wall).
+    const Level box = must_load(CF_LEVELS_DIR "/box.level");
+    World a(box, 1);
+    auto input_at = [](int i) {
+      return hold(static_cast<std::uint8_t>(kForward | (i % 50 == 0 ? kJump : 0) | ((i / 70) % 2 ? kLeft : 0)),
+                  static_cast<std::uint16_t>(i * 151));
+    };
+    int mismatches = 0;
+    for (int i = 0; i < 900; ++i) {
+      a.step(std::vector<Input>{input_at(i)});
+      if (i % 37 != 0) continue;
+      World b(box, 1);
+      b.set_player(0, a.player(0));
+      World a2(box, 1);
+      a2.set_player(0, a.player(0));
+      for (int j = 1; j <= 30; ++j) {
+        a2.step_player(0, input_at(i + j));
+        b.step_player(0, input_at(i + j));
+      }
+      const auto& x = a2.player(0);
+      const auto& y = b.player(0);
+      if (std::memcmp(x.pos, y.pos, sizeof x.pos) != 0 || std::memcmp(x.vel, y.vel, sizeof x.vel) != 0 ||
+          x.on_ground != y.on_ground)
+        ++mismatches;
+    }
+    CHECK(mismatches == 0);
+
+    // and the restored state matches the original's continuation
+    World c(box, 1);
+    std::vector<PlayerState> trace;
+    for (int i = 0; i < 300; ++i) {
+      c.step(std::vector<Input>{input_at(i)});
+      trace.push_back(c.player(0));
+    }
+    int diverged = 0;
+    for (int start = 0; start < 280; start += 23) {
+      World d(box, 1);
+      d.set_player(0, trace[static_cast<std::size_t>(start)]);
+      for (int j = start + 1; j < 300; ++j) d.step_player(0, input_at(j));
+      if (std::memcmp(d.player(0).pos, trace.back().pos, sizeof trace.back().pos) != 0) ++diverged;
+    }
+    CHECK(diverged == 0);
+  }
+  {  // An inactive seat is not simulated and does not block anyone.
+    World w(room, 2);  // at x = 0 and x = 3
+    w.set_active(1, false);
+    CHECK(!w.player(1).active);
+    const auto east = static_cast<std::uint16_t>(49152);
+    run(w, {hold(kForward, east), hold(kForward)}, 60);
+    CHECK(w.player(0).pos[0] > 4.0f);  // walked through where seat 1 stands
+    w.set_active(1, true);
+    CHECK(w.player(1).active && w.player(1).pos[0] == 3.0f);
   }
   return finish("movement");
 }

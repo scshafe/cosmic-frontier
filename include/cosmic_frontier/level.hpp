@@ -60,6 +60,9 @@ struct LevelError {
 
 std::variant<Level, LevelError> parse_level(std::string_view text);
 
+// FNV-1a over the parsed level, so a client can check it has the server's.
+std::uint64_t level_hash(const Level& level);
+
 // Reads and parses a file.
 std::variant<Level, LevelError> load_level(const std::string& path);
 

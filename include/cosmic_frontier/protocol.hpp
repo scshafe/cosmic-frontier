@@ -1,0 +1,105 @@
+#pragma once
+
+// The game's messages over netplay-kit's transport (docs/design.md, "Network
+// protocol"). Every message starts with a type byte. Decoders check sizes and
+// ranges and return nothing for anything malformed.
+//
+//   Hello    client -> server, reliable:   version, match token
+//   Welcome  server -> client, reliable:   version, seat, seats, level hash,
+//                                          the next step, steps per update
+//   Refused  server -> client, reliable:   why
+//   Inputs   client -> server, unreliable: newest update received, and the
+//                                          inputs for the last few steps
+//   Update   server -> client, unreliable: the world after a step, made for
+//                                          this client: its own player in full
+//                                          precision, the others delta-coded
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <vector>
+
+#include "cosmic_frontier/input.hpp"
+#include "cosmic_frontier/net/delta.hpp"
+#include "cosmic_frontier/world.hpp"
+
+namespace cosmic_frontier {
+
+inline constexpr std::uint16_t kProtocolVersion = 1;
+inline constexpr std::size_t kTokenBytes = 16;
+inline constexpr std::size_t kMaxInputsPerPacket = 8;
+inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
+
+using Token = std::array<std::uint8_t, kTokenBytes>;
+
+enum class MsgType : std::uint8_t { Hello = 1, Welcome = 2, Refused = 3, Inputs = 4, Update = 5 };
+enum class RefuseReason : std::uint8_t { Version = 1, Token = 2, Full = 3 };
+
+struct Hello {
+  std::uint16_t version = kProtocolVersion;
+  Token token{};
+};
+
+struct Welcome {
+  std::uint16_t version = kProtocolVersion;
+  std::uint8_t seat = 0;
+  std::uint8_t seats = 0;
+  std::uint64_t level_hash = 0;
+  std::uint32_t next_step = 0;  // the server's next step when this was sent
+  std::uint8_t steps_per_update = 2;
+};
+
+struct InputsMsg {
+  std::uint32_t ack = 0;         // newest update sequence decoded; 0: none yet
+  std::uint32_t first_step = 0;  // the step of inputs[0]
+  std::vector<Input> inputs;     // 1..kMaxInputsPerPacket, consecutive steps
+};
+
+// The client's own player, at full network precision.
+struct OwnState {
+  std::int32_t pos[3] = {};  // units of kPositionQuantum
+  std::int32_t vel[3] = {};  // units of kVelocityQuantum
+  bool on_ground = false;
+
+  friend bool operator==(const OwnState&, const OwnState&) = default;
+};
+
+struct UpdateMsg {
+  std::uint32_t seq = 0;            // 1, 2, ... for this client
+  std::uint32_t baseline_seq = 0;   // what `others` is coded against; 0: none
+  std::uint32_t last_step = 0;      // the step this is the world after
+  std::int8_t input_lead = 0;       // newest input step from this client minus the server's next step; -128: none yet
+  bool has_own = false;
+  OwnState own;
+  net::Snapshot others;             // decoded: the full snapshot
+};
+
+// Players other than the receiver, as snapshot entities (id = seat + 1).
+// Position in 1/64 m (18 bits each, so within 2 km of the origin), yaw and
+// pitch to 8 bits, on-ground.
+const net::Schema& player_schema();
+net::Entity player_entity(std::size_t seat, const PlayerState& p);
+PlayerState player_from_entity(const net::Entity& e);  // with zero velocity
+
+OwnState own_state(const PlayerState& p);
+PlayerState player_from_own(const OwnState& o, std::uint16_t yaw, std::int16_t pitch);
+
+std::optional<MsgType> message_type(std::span<const std::uint8_t> msg);
+
+std::vector<std::uint8_t> encode(const Hello& m);
+std::optional<Hello> decode_hello(std::span<const std::uint8_t> msg);
+std::vector<std::uint8_t> encode(const Welcome& m);
+std::optional<Welcome> decode_welcome(std::span<const std::uint8_t> msg);
+std::vector<std::uint8_t> encode_refused(RefuseReason why);
+std::optional<RefuseReason> decode_refused(std::span<const std::uint8_t> msg);
+std::vector<std::uint8_t> encode(const InputsMsg& m);
+std::optional<InputsMsg> decode_inputs(std::span<const std::uint8_t> msg);
+
+// `baseline` must be the snapshot of update baseline_seq (null when 0).
+std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseline);
+// The update's header only, so the receiver can find the baseline it needs.
+std::optional<UpdateMsg> peek_update(std::span<const std::uint8_t> msg);
+std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const net::Snapshot* baseline);
+
+}  // namespace cosmic_frontier

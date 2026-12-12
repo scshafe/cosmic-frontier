@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Efficiency numbers (docs/design.md, "Efficiency budgets"): runs cf_loadtest
+# at 8 and 64 players and compares with bench/baseline.json, the numbers from
+# main. Bytes are exact and repeatable; time depends on the machine.
+#   ./scripts/bench           # compare
+#   ./scripts/bench --write   # make the current numbers the baseline
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test -x build/cf_loadtest || ./scripts/verify >/dev/null
+current=$(mktemp)
+trap 'rm -f "$current"' EXIT
+{
+  ./build/cf_loadtest --players 8 --seconds 20 --json
+  ./build/cf_loadtest --players 64 --seconds 10 --json
+} >"$current"
+if [[ "${1:-}" == "--write" ]]; then
+  python3 -I - "$current" bench/baseline.json <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+json.dump({"note": "cf_loadtest on the machine that wrote it; bytes are exact, times are not", "runs": rows},
+          open(sys.argv[2], "w"), indent=2)
+print("wrote", sys.argv[2])
+PY
+  exit 0
+fi
+python3 -I - "$current" bench/baseline.json <<'PY'
+import json, sys
+now = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+base = {r["players"]: r for r in json.load(open(sys.argv[2]))["runs"]}
+keys = ["down_payload", "down_wire", "up_payload", "up_wire", "step_us_median", "step_us_p99", "corrections_per_player_s"]
+for r in now:
+    b = base.get(r["players"], {})
+    print(f"{r['players']} players")
+    for k in keys:
+        old = b.get(k)
+        change = f"{(r[k] - old) / old * 100:+.1f}%" if old else "new"
+        print(f"  {k:26} {r[k]:10.1f}   baseline {old if old is not None else '-':>10}   {change}")
+PY
