@@ -1,12 +1,15 @@
 // cf_server: one match of cosmic-frontier on a UDP port (docs/design.md,
 // milestone 2). Players connect by address and present the match token.
 //
-//   CF_MATCH_TOKEN=<32 hex digits> cf_server [--port 7777] [--level PATH]
-//                                            [--seats 8] [--ipv6] [--seconds N]
+//   CF_MATCH_TOKEN=<token> cf_server [--port 7777] [--level PATH] [--seats 8]
+//                                    [--ipv6] [--seconds N] [--health-port N]
 //
-// The token comes only from the environment, is never logged, and the server
+// The token (32 hex digits, or 43 characters of base64url as the deploy host
+// generates) comes only from the environment, is never logged, and the server
 // refuses to start without one. Every minute it logs one line of counters.
 // --port 0 picks a free port; the first line printed says which.
+// --health-port N answers GET /healthz on 127.0.0.1:N (0 picks a free port;
+// a line says which), for the deploy's health check.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -21,6 +24,7 @@
 
 #include "cosmic_frontier/host.hpp"
 #include "cosmic_frontier/version.hpp"
+#include "health.hpp"
 
 using namespace cosmic_frontier;
 namespace nt = npk::transport;
@@ -32,8 +36,8 @@ void on_signal(int) { g_stop = true; }
 
 int usage() {
   std::fprintf(stderr,
-               "usage: CF_MATCH_TOKEN=<32 hex digits> cf_server [--port N] [--level PATH] [--seats N] [--ipv6] "
-               "[--seconds N]\n");
+               "usage: CF_MATCH_TOKEN=<token> cf_server [--port N] [--level PATH] [--seats N] [--ipv6] "
+               "[--seconds N] [--health-port N]\n");
   return 2;
 }
 
@@ -45,6 +49,7 @@ int main(int argc, char** argv) {
   std::size_t seats = 8;
   bool ipv6 = false;
   double seconds = 0;
+  int health_port = -1;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
@@ -60,6 +65,11 @@ int main(int argc, char** argv) {
       const char* v = next();
       if (!v) return usage();
       seats = static_cast<std::size_t>(std::atoi(v));
+    } else if (a == "--health-port") {
+      const char* v = next();
+      if (!v) return usage();
+      health_port = std::atoi(v);
+      if (health_port < 0 || health_port > 65535) return usage();
     } else if (a == "--ipv6") {
       ipv6 = true;
     } else if (a == "--seconds") {
@@ -71,10 +81,10 @@ int main(int argc, char** argv) {
     }
   }
   if (port < 0 || port > 65535 || seats == 0 || seats > kMaxPlayers) return usage();
-  const char* token_hex = std::getenv("CF_MATCH_TOKEN");
-  auto token = token_hex ? parse_token(token_hex) : std::nullopt;
+  const char* token_text = std::getenv("CF_MATCH_TOKEN");
+  auto token = token_text ? parse_token(token_text) : std::nullopt;
   if (!token) {
-    std::fprintf(stderr, "cf_server: CF_MATCH_TOKEN must be set to 32 hex digits\n");
+    std::fprintf(stderr, "cf_server: CF_MATCH_TOKEN must be set to 32 hex digits or 43 characters of base64url\n");
     return 2;
   }
   auto loaded = load_level(level_path);
@@ -94,6 +104,15 @@ int main(int argc, char** argv) {
   }
   std::printf("cf_server %s listening on UDP port %u, level \"%s\", %zu seats\n", version(),
               socket->local_address().port, level.name.c_str(), seats);
+  std::unique_ptr<HealthServer> health;
+  if (health_port >= 0) {
+    health = HealthServer::listen(static_cast<std::uint16_t>(health_port), &error);
+    if (!health) {
+      std::fprintf(stderr, "cf_server: cannot listen on 127.0.0.1:%d for health: %s\n", health_port, error.c_str());
+      return 1;
+    }
+    std::printf("cf_server: health on 127.0.0.1:%u/healthz\n", health->port());
+  }
   std::fflush(stdout);
 
   ServerMatchConfig mc;
@@ -106,6 +125,7 @@ int main(int argc, char** argv) {
 
   std::signal(SIGINT, on_signal);
   std::signal(SIGTERM, on_signal);
+  std::signal(SIGPIPE, SIG_IGN);  // a health client that hangs up must not end the server
   const nt::Micros began = nt::steady_now_us();
   nt::Micros next_log = began + 60'000'000;
   ServerMatchStats last{};
@@ -113,6 +133,12 @@ int main(int argc, char** argv) {
     const nt::Micros now = nt::steady_now_us();
     if (seconds > 0 && now - began >= static_cast<nt::Micros>(seconds * 1e6)) break;
     host.update(now);
+    if (health) {
+      char body[128];
+      std::snprintf(body, sizeof body, "{\"status\":\"ok\",\"players\":%zu,\"seats\":%zu,\"steps\":%llu}\n",
+                    host.match().players(), seats, static_cast<unsigned long long>(host.match().world().steps()));
+      health->poll(now, body);
+    }
     if (now >= next_log) {
       const auto& s = host.match().stats();
       auto& times = host.step_times();

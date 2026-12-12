@@ -58,7 +58,7 @@ endif()
 # The executables: the game server and the headless bots.
 foreach(exe cf_server cf_bot)
   if(exe STREQUAL "cf_server")
-    add_executable(${exe} server/main.cpp)
+    add_executable(${exe} server/main.cpp server/health.cpp)
   else()
     add_executable(${exe} tools/cf_bot.cpp)
   endif()

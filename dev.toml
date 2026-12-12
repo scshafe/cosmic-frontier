@@ -40,3 +40,14 @@ params = { kind = "native", name = "cosmic-frontier", date = "2026-12-11" }
 agent = "agent-cosmic-frontier"
 github = ["contents=write", "pull_requests=write", "issues=write", "workflows=write", "actions=write"]
 docker = true
+
+# DEPLOY-01: how this project reaches production (references, never secrets).
+# The runner lane: .github/workflows/deploy.yml and deploy/stack/.
+[deploy]
+lane = "runner"
+stack = "cosmic-frontier"
+layout = "app"
+host = "pc"
+tailnet_node = "cosmic-frontier"
+door = "none"
+verify_on = "hosted"
