@@ -1,7 +1,7 @@
 // Shooting (combat.hpp, the server's rules in server_match.cpp): the shot's
 // geometry, the rifle's rate and damage, head hits, walls, taking a player
 // down and bringing it back, the rewind (a shot is judged where the shooter
-// saw the target, at most 200 ms back), and the events each player is sent.
+// saw the target, at most 250 ms back), and the events each player is sent.
 //
 // The server is driven directly here, with messages made by hand, on a test
 // arena: a flat floor and two spawn points 12 m apart facing each other.
@@ -264,14 +264,14 @@ spawn 0 0 -1200 180
   }
   {  // The rewind: the target runs sideways; the shooter aims where it was
      // K steps ago. Judged K steps back it hits; judged now it misses; more
-     // than 200 ms back is judged at 200 ms, and misses.
+     // than 250 ms (15 steps) back is judged at 250 ms, and misses.
     struct Case {
       std::uint32_t aim_back;
       std::uint8_t view_delay;
       bool hit;
     };
-    for (const Case c : {Case{8, 64, true}, Case{8, 0, false}, Case{6, 48, true}, Case{20, 160, false},
-                         Case{12, 96, true}}) {
+    for (const Case c : {Case{8, 64, true}, Case{8, 0, false}, Case{6, 48, true}, Case{24, 192, false},
+                         Case{12, 96, true}, Case{15, 120, true}}) {
       Duel d(duel_level);
       for (int i = 0; i < 10; ++i) d.step(idle_facing(d.player(0)), idle_facing(d.player(1)));
       const Input run{kRight, d.player(1).yaw, 0, 0};

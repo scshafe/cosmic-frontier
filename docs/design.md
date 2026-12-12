@@ -227,7 +227,8 @@ keep in check. Far-away players could later be updated less often.
 
 ### 10. How far back a shot is judged
 
-**Answered by the owner, 2026-12-12: B (200 ms).**
+**Answered by the owner, 2026-12-12: 250 ms** (first B, 200 ms; changed
+the same day after the measurement below).
 
 The server checks a shot against where the targets were on the shooter's
 screen, which is up to a round trip plus a short drawing delay in the past.
@@ -241,6 +242,15 @@ occasionally be hit just after stepping behind a wall.
 **Pick: B.** Friends on the tailnet are well under this; a friend on a
 relayed path (tens of ms more) still gets fair hits. Beyond 200 ms the
 shooter must lead the target a little. It is one number and easy to change.
+
+**Changed to 250 ms (the owner: "go with 250 ms for decision 10").** Built
+and measured at milestone 4, a shooter's screen is a round trip plus about
+140 ms behind the server, not the 70 ms assumed above (the input arrives two
+steps early on purpose, both ends work in whole steps, an update is on
+average one step old, and others are drawn four steps back). At a 40 ms
+round trip a shot is judged 181 ms back, so 200 ms covered round trips up to
+about 60 ms only. 250 ms covers round trips up to about 110 ms, enough for a
+friend on a relayed tailnet path; beyond that the shooter leads a little.
 
 ### 11. What "much more" players means
 
@@ -594,7 +604,7 @@ How they are measured:
    body hit, 40 a head hit, six shots a second, 100 health; respawn after 3
    seconds at the spawn point farthest from everyone), the server's rewind
    (where everyone was for the last 32 steps; a fire input says how far back
-   its screen was; at most 200 ms), shots and events in the updates (protocol
+   its screen was; at most 250 ms, decision 10), shots and events in the updates (protocol
    version 3), the client stopping its player while down, and bots that see,
    aim (with a reaction time, a turn speed and a wandering aim) and shoot.
    `tests/combat_test.cpp`, a shooting case in `tests/netcode_test.cpp`, and
@@ -624,16 +634,6 @@ How they are measured:
   "What the host has": host.conf, `tag:cosmic-frontier` with UDP 7777, the
   keys, the runner labelled `cosmic-frontier-prod`), and two Macs to try it
   on.
-- Found at milestone 4, a question on decision 10 (not blocking): the 200 ms
-  shot rewind was chosen expecting a shooter's screen to be "a round trip
-  plus about 70 ms" behind. Measured, it is a round trip plus about 140 ms
-  (the input arrives two steps early on purpose, both ends work in whole
-  steps, an update is on average one step old, and others are drawn four
-  steps back). At a 40 ms round trip shots are judged 181 ms back, so 200 ms
-  covers round trips up to about 60 ms; a friend on a relayed path (80 ms or
-  more) would have to lead targets. My recommendation: raise it to 250 ms
-  (one number), or keep 200 ms and accept that for relayed friends. Built
-  with 200 ms as decided until the owner says otherwise.
 - At milestone 5: netplay-kit's change to host a non-rollback match, taken to
   that project's agent: drafted in `docs/requests/0001-netplay-kit-hosted-matches.md`
   (a hosted-match interface in its game server, up to 64 seats, the loop
