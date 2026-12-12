@@ -50,7 +50,7 @@ endif()
 
 # The client without a window: what the macOS app draws and how input becomes
 # aim and movement (docs/design.md, point 4). Built and tested everywhere.
-add_library(cosmic_frontier_client src/client/math.cpp src/client/game_client.cpp)
+add_library(cosmic_frontier_client src/client/math.cpp src/client/sounds.cpp src/client/game_client.cpp)
 target_link_libraries(cosmic_frontier_client PUBLIC cosmic_frontier_host)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_client PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -73,7 +73,8 @@ endforeach()
 # (CI's macos job and the owner's Mac).
 if(APPLE)
   enable_language(OBJCXX)
-  add_executable(CosmicFrontier MACOSX_BUNDLE app/macos/main.mm app/macos/metal_renderer.mm levels/box.level)
+  add_executable(CosmicFrontier MACOSX_BUNDLE app/macos/main.mm app/macos/metal_renderer.mm app/macos/audio.mm
+    levels/box.level)
   set_source_files_properties(levels/box.level PROPERTIES MACOSX_PACKAGE_LOCATION Resources/levels)
   set_target_properties(CosmicFrontier PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "Cosmic Frontier"
@@ -82,7 +83,7 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
   target_link_libraries(CosmicFrontier PRIVATE cosmic_frontier_client
     "-framework AppKit" "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework CoreGraphics"
-    "-framework ImageIO" "-framework UniformTypeIdentifiers")
+    "-framework ImageIO" "-framework UniformTypeIdentifiers" "-framework AVFoundation")
   target_compile_options(CosmicFrontier PRIVATE -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror)
 endif()
 

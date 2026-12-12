@@ -31,11 +31,23 @@ vertex VOut vs_main(VIn v [[stage_in]], constant Inst* inst [[buffer(1)]], const
 fragment float4 fs_main(VOut in [[stage_in]], constant Uni& u [[buffer(2)]]) {
   float3 n = normalize(in.normal);
   float diffuse = max(dot(n, -u.light_dir.xyz), 0.0);
-  float3 c = in.color.rgb * (0.32 + 0.68 * diffuse);
+  // color.a is the glow: 0 lit by the light, 1 its own colour (tracers, flashes).
+  float3 c = mix(in.color.rgb * (0.32 + 0.68 * diffuse), in.color.rgb, in.color.a);
   float d = distance(in.world, u.eye.xyz);
   float f = 1.0 - exp(-d * u.fog.w);
   return float4(mix(c, u.fog.rgb, f), 1.0);
 }
+
+// The 2D layer: triangles already in clip space, blended by alpha.
+struct OIn { float2 pos [[attribute(0)]]; float4 color [[attribute(1)]]; };
+struct OOut { float4 pos [[position]]; float4 color; };
+vertex OOut ov_main(OIn v [[stage_in]]) {
+  OOut o;
+  o.pos = float4(v.pos, 0.0, 1.0);
+  o.color = v.color;
+  return o;
+}
+fragment float4 of_main(OOut in [[stage_in]]) { return in.color; }
 )";
 
 // The shader's structs, byte for byte.
@@ -51,13 +63,16 @@ struct GpuUniforms {
 };
 static_assert(sizeof(GpuInstance) == 80, "matches the shader's Inst");
 static_assert(sizeof(GpuUniforms) == 112, "matches the shader's Uni");
+static_assert(sizeof(cfc::OverlayVertex) == 24, "matches the shader's OIn");
 
 }  // namespace
 
 @implementation CFMetalRenderer {
   id<MTLDevice> _device;
   id<MTLRenderPipelineState> _pipeline;
+  id<MTLRenderPipelineState> _overlayPipeline;
   id<MTLDepthStencilState> _depth;
+  id<MTLDepthStencilState> _noDepth;
   id<MTLBuffer> _cubeVertices;
   id<MTLBuffer> _cubeIndices;
   NSUInteger _cubeIndexCount;
@@ -100,6 +115,34 @@ static_assert(sizeof(GpuUniforms) == 112, "matches the shader's Uni");
   dd.depthCompareFunction = MTLCompareFunctionLess;
   dd.depthWriteEnabled = YES;
   _depth = [device newDepthStencilStateWithDescriptor:dd];
+  MTLDepthStencilDescriptor* nd = [[MTLDepthStencilDescriptor alloc] init];
+  nd.depthCompareFunction = MTLCompareFunctionAlways;
+  nd.depthWriteEnabled = NO;
+  _noDepth = [device newDepthStencilStateWithDescriptor:nd];
+
+  MTLVertexDescriptor* ov = [MTLVertexDescriptor vertexDescriptor];
+  ov.attributes[0].format = MTLVertexFormatFloat2;
+  ov.attributes[0].offset = 0;
+  ov.attributes[0].bufferIndex = 0;
+  ov.attributes[1].format = MTLVertexFormatFloat4;
+  ov.attributes[1].offset = 8;
+  ov.attributes[1].bufferIndex = 0;
+  ov.layouts[0].stride = sizeof(cfc::OverlayVertex);
+  MTLRenderPipelineDescriptor* op = [[MTLRenderPipelineDescriptor alloc] init];
+  op.vertexFunction = [library newFunctionWithName:@"ov_main"];
+  op.fragmentFunction = [library newFunctionWithName:@"of_main"];
+  op.vertexDescriptor = ov;
+  op.colorAttachments[0].pixelFormat = color;
+  op.colorAttachments[0].blendingEnabled = YES;
+  op.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+  op.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+  op.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+  op.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  op.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+  op.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  op.depthAttachmentPixelFormat = depth;
+  _overlayPipeline = [device newRenderPipelineStateWithDescriptor:op error:error];
+  if (!_overlayPipeline) return nil;
 
   const cfc::Mesh cube = cfc::cube_mesh();
   _cubeVertices = [device newBufferWithBytes:cube.vertices.data()
@@ -130,6 +173,7 @@ static_assert(sizeof(GpuUniforms) == 112, "matches the shader's Uni");
   for (std::size_t i = 0; i < instances.size(); ++i) {
     std::memcpy(gpu[i].model, instances[i].model.m.data(), sizeof gpu[i].model);
     std::memcpy(gpu[i].color, instances[i].color.data(), sizeof gpu[i].color);
+    gpu[i].color[3] = instances[i].glow;
   }
   id<MTLBuffer> instanceBuffer = [_device newBufferWithBytes:gpu.data()
                                                       length:gpu.size() * sizeof(GpuInstance)
@@ -174,6 +218,15 @@ static_assert(sizeof(GpuUniforms) == 112, "matches the shader's Uni");
          indices:_capsuleIndices
       indexCount:_capsuleIndexCount
          encoder:encoder];
+  if (!frame.overlay.empty()) {
+    id<MTLBuffer> overlay = [_device newBufferWithBytes:frame.overlay.data()
+                                                 length:frame.overlay.size() * sizeof(cfc::OverlayVertex)
+                                                options:MTLResourceStorageModeShared];
+    [encoder setRenderPipelineState:_overlayPipeline];
+    [encoder setDepthStencilState:_noDepth];
+    [encoder setVertexBuffer:overlay offset:0 atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:frame.overlay.size()];
+  }
   [encoder endEncoding];
 }
 
