@@ -50,7 +50,14 @@ jobs:
       - name: Render check
         if: runner.os == 'macOS'
         run: |
-          ./build/CosmicFrontier.app/Contents/MacOS/CosmicFrontier --check | tee -a "$GITHUB_STEP_SUMMARY"
+          ./build/CosmicFrontier.app/Contents/MacOS/CosmicFrontier --check render-check.png | tee -a "$GITHUB_STEP_SUMMARY"
+      # actions/upload-artifact v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: runner.os == 'macOS'
+        with:
+          name: render-check
+          path: render-check.png
+          retention-days: 14
 
   # The server image builds and serves bots, container to container.
   image:

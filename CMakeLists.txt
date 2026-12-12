@@ -80,7 +80,8 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
   target_link_libraries(CosmicFrontier PRIVATE cosmic_frontier_client
-    "-framework AppKit" "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework CoreGraphics")
+    "-framework AppKit" "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework CoreGraphics"
+    "-framework ImageIO" "-framework UniformTypeIdentifiers")
   target_compile_options(CosmicFrontier PRIVATE -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror)
 endif()
 

@@ -8,11 +8,14 @@
 // skip the dialog. Click in the window to aim with the mouse; Esc gives the
 // mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps.
 //
-// `CosmicFrontier --check` renders one frame of the level off screen and
-// checks it is not blank (CI's macOS job runs it when there is a Metal device).
+// `CosmicFrontier --check [picture.png]` renders one frame of the level off
+// screen, checks it is not blank and can save it (CI's macOS job runs it and
+// keeps the picture).
 
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 
@@ -317,7 +320,29 @@ std::string level_path() {
 // ---------------------------------------------------------------------------
 // --check: one frame of the level off screen, read back and checked.
 
-static int run_check() {
+static bool save_png(const char* path, const std::uint8_t* bgra, std::size_t w, std::size_t h) {
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx = CGBitmapContextCreate(const_cast<std::uint8_t*>(bgra), w, h, 8, w * 4, space,
+                                           kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+  CGImageRef image = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+  bool ok = false;
+  if (image) {
+    NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    CGImageDestinationRef dest =
+        CGImageDestinationCreateWithURL((__bridge CFURLRef)url, (__bridge CFStringRef)UTTypePNG.identifier, 1, nullptr);
+    if (dest) {
+      CGImageDestinationAddImage(dest, image, nullptr);
+      ok = CGImageDestinationFinalize(dest);
+      CFRelease(dest);
+    }
+    CGImageRelease(image);
+  }
+  if (ctx) CGContextRelease(ctx);
+  CGColorSpaceRelease(space);
+  return ok;
+}
+
+static int run_check(const char* picture) {
   auto loaded = cf::load_level(level_path());
   if (!std::holds_alternative<cf::Level>(loaded)) {
     std::fprintf(stderr, "check: the level did not load from %s\n", level_path().c_str());
@@ -338,7 +363,7 @@ static int run_check() {
     std::fprintf(stderr, "check: the renderer did not start: %s\n", error.localizedDescription.UTF8String);
     return 1;
   }
-  const NSUInteger w = 320, h = 180;
+  const NSUInteger w = 960, h = 540;
   MTLTextureDescriptor* cd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                                                                                 width:w
                                                                                height:h
@@ -395,6 +420,13 @@ static int run_check() {
   std::printf("check: rendered %lux%lu on %s: %zu colours, %.0f%% sky; middle pixel BGR %u %u %u\n",
               static_cast<unsigned long>(w), static_cast<unsigned long>(h), device.name.UTF8String, colours.size(),
               100.0 * static_cast<double>(sky) / static_cast<double>(w * h), px[mid], px[mid + 1], px[mid + 2]);
+  if (picture) {
+    if (!save_png(picture, px, w, h)) {
+      std::fprintf(stderr, "check: could not save %s\n", picture);
+      return 1;
+    }
+    std::printf("check: saved %s\n", picture);
+  }
   if (colours.size() < 8 || sky == w * h) {
     std::fprintf(stderr, "check: the frame is blank or nearly so\n");
     return 1;
@@ -405,7 +437,7 @@ static int run_check() {
 int main(int argc, const char* argv[]) {
   @autoreleasepool {
     for (int i = 1; i < argc; ++i)
-      if (std::strcmp(argv[i], "--check") == 0) return run_check();
+      if (std::strcmp(argv[i], "--check") == 0) return run_check(i + 1 < argc ? argv[i + 1] : nullptr);
     NSApplication* app = [NSApplication sharedApplication];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
     CFAppDelegate* delegate = [[CFAppDelegate alloc] init];
