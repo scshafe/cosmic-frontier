@@ -104,7 +104,17 @@ int main() {
   }
   {  // tokens
     auto t = parse_token("00112233445566778899aabbccddeeFF");
-    CHECK(t && (*t)[0] == 0x00 && (*t)[1] == 0x11 && (*t)[15] == 0xff);
+    CHECK(t && (*t)[0] == 0x00 && (*t)[1] == 0x11 && (*t)[15] == 0xff && (*t)[16] == 0 && (*t)[31] == 0);
+    // The deploy host's generated form: 32 bytes as unpadded base64url.
+    auto b = parse_token("AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8Pg");
+    CHECK(b.has_value());
+    if (b)
+      for (std::size_t i = 0; i < 32; ++i) CHECK((*b)[i] == i * 8);
+    auto ones = parse_token("__________________________________________8");
+    CHECK(ones && (*ones)[0] == 0xff && (*ones)[31] == 0xff);
+    CHECK(!parse_token("__________________________________________9"));  // not canonical: stray low bits
+    CHECK(!parse_token("AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8P="));  // padding is not base64url here
+    CHECK(!parse_token("AAgQGCAoMDhASFBYYGhweICIkJigqLC4wMjQ2ODo8P+"));  // '+' is the other alphabet
     CHECK(!parse_token("00112233445566778899aabbccddeef"));
     CHECK(!parse_token("00112233445566778899aabbccddeefg"));
     CHECK(!parse_token(""));

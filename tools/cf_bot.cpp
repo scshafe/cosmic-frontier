@@ -2,7 +2,7 @@
 // start"). Each bot is the real client (prediction, the step clock,
 // interpolation) on its own UDP socket, driven by the wander brain.
 //
-//   CF_MATCH_TOKEN=<32 hex digits> cf_bot --server HOST:PORT [--bots N]
+//   CF_MATCH_TOKEN=<token> cf_bot --server HOST:PORT [--bots N]
 //                                         [--seconds N] [--level PATH]
 //
 // HOST may be a name or an address. Exits 0 when every bot joined and
@@ -28,7 +28,7 @@ namespace {
 
 int usage() {
   std::fprintf(stderr,
-               "usage: CF_MATCH_TOKEN=<32 hex digits> cf_bot --server HOST:PORT [--bots N] [--seconds N] "
+               "usage: CF_MATCH_TOKEN=<token> cf_bot --server HOST:PORT [--bots N] [--seconds N] "
                "[--level PATH]\n");
   return 2;
 }
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
   const char* token_hex = std::getenv("CF_MATCH_TOKEN");
   auto token = token_hex ? parse_token(token_hex) : std::nullopt;
   if (!token) {
-    std::fprintf(stderr, "cf_bot: CF_MATCH_TOKEN must be set to 32 hex digits\n");
+    std::fprintf(stderr, "cf_bot: CF_MATCH_TOKEN must be set to 32 hex digits or 43 characters of base64url\n");
     return 2;
   }
   auto server = resolve_host_port(server_arg);

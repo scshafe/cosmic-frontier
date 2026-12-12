@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # End to end over real UDP on loopback: cf_server on a free port, then four
 # cf_bot players for five seconds. Passes when every bot joined and played,
-# and a fifth player with the wrong token was refused.
+# a fifth player with the wrong token was refused, and the health answer
+# (GET /healthz on loopback) said ok while anything else was 404. The match
+# token is in the deploy host's generated form (43 characters of base64url);
+# the wrong one is 32 hex digits, the other form.
 #   scripts/e2e <cf_server> <cf_bot>
 set -euo pipefail
 server_bin=$1
@@ -9,8 +12,8 @@ bot_bin=$2
 cd "$(dirname "$0")/.."
 log=$(mktemp)
 trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
-token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-CF_MATCH_TOKEN=$token "$server_bin" --port 0 --seats 4 --seconds 20 >"$log" 2>&1 &
+token=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+CF_MATCH_TOKEN=$token "$server_bin" --port 0 --seats 4 --seconds 20 --health-port 0 >"$log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do
   port=$(sed -n 's/.*listening on UDP port \([0-9]*\).*/\1/p' "$log")
@@ -18,6 +21,12 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 [[ -n "$port" ]] || { echo "server did not start:"; cat "$log"; exit 1; }
+hport=$(sed -n 's/.*health on 127.0.0.1:\([0-9]*\).*/\1/p' "$log")
+[[ -n "$hport" ]] || { echo "no health port:"; cat "$log"; exit 1; }
+curl -sf --max-time 5 "http://127.0.0.1:$hport/healthz" | grep -q '"status":"ok"' \
+  || { echo "health did not answer ok"; exit 1; }
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$hport/other")
+[[ "$code" == 404 ]] || { echo "health answered $code for /other"; exit 1; }
 CF_MATCH_TOKEN=$token "$bot_bin" --server "127.0.0.1:$port" --bots 4 --seconds 5
 wrong=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 if CF_MATCH_TOKEN=$wrong "$bot_bin" --server "127.0.0.1:$port" --bots 1 --seconds 1 >"$log.bot" 2>&1; then

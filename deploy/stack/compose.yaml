@@ -1,15 +1,25 @@
-# Skeleton from scshafe-dev (dev.toml [deploy], DEPLOY-03). The host's
-# tools/stack validates it against an allowlist before anything runs: no
-# privileges, no host namespaces, binds only under ./state, ports only on
-# loopback, images either built here (through the pin) or pinned by digest.
-# `dev check` runs the same validator (DEPLOY-04) and lists what it can see
-# (DEPLOY-05).
+# The cosmic-frontier stack: the game server behind one Tailscale node (userspace sidecar),
+# deployed by the runner lane (dev.toml [deploy]; scshafe/infra docs/platform/agent-deploy.md). The
+# host's tools/stack validates it against an allowlist before anything runs; infra's
+# stacks/cosmic-frontier/host.conf grants the node and nothing else.
+#
+# Topology: one network namespace, the sidecar's. cf_server runs in it (`network_mode:
+# service:ts-cosmic-frontier`) and listens on UDP 7777 there; players reach it on the node's tailnet
+# address, port 7777 (netplay-kit's docs/design.md "Network path" measured that a userspace
+# sidecar forwards inbound UDP to a service in its namespace). Nothing is published on the host.
+# cf_server also answers GET /healthz on 127.0.0.1:8080 in the namespace, which `tailscale serve`
+# (serve.json) puts on the node's HTTPS name for the deploy's health probe. Under userspace
+# Tailscale a tailnet peer reaches every port listening in the namespace; 8080 answers only
+# /healthz (counters, nothing secret) and the game port needs the match token.
 name: cosmic-frontier
+
+networks:
+  egress:
+    driver: bridge
 
 services:
   ts-cosmic-frontier:
-    # TODO: pin the digest: docker buildx imagetools inspect tailscale/tailscale:<tag>
-    image: tailscale/tailscale@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: tailscale/tailscale@sha256:c507f3a2a6ab1cabd8d809b98edeb41edbd5c3fb6ad9632ffd098b4c7d0b4065  # v1.102.5
     container_name: ts-cosmic-frontier
     init: true
     restart: unless-stopped
@@ -25,18 +35,35 @@ services:
     volumes:
       - ./state/tailscale:/var/lib/tailscale
       - ./serve.json:/config/serve.json:ro
+    networks:
+      egress: {}
 
   cosmic-frontier:
     image: ${COSMIC_FRONTIER_IMAGE}
     container_name: cosmic-frontier
     init: true
-    user: "65532:65532"  # not root; the deploy gives each ./state/<sub> it binds to this uid
+    user: "65534:65534"  # nobody, as the image sets; the server keeps no state
     restart: unless-stopped
     network_mode: service:ts-cosmic-frontier
     depends_on: [ts-cosmic-frontier]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    # The app listens on 127.0.0.1:8080 in the sidecar's namespace, which
-    # serve.json proxies to the tailnet. Add a healthcheck and its own state:
-    #   volumes: ["./state/data:/data"]
+    # The image's command: --port 7777 --level levels/box.level --seats 8 --health-port 8080.
+    environment:
+      CF_MATCH_TOKEN: ${CF_MATCH_TOKEN:?set CF_MATCH_TOKEN in .env}
+    # The game loop's own answer (stack.toml [check]); the image has no curl, so bash's /dev/tcp
+    # does the request. scripts/image-e2e runs this same command against the image.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3 &&
+          head -n 1 <&3 | grep -q ' 200 '
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

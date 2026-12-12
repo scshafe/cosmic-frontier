@@ -27,15 +27,18 @@
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 1;
-inline constexpr std::size_t kTokenBytes = 16;
+inline constexpr std::uint16_t kProtocolVersion = 2;
+inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
 
 using Token = std::array<std::uint8_t, kTokenBytes>;
 
-// A token written as 32 hex digits (CF_MATCH_TOKEN); nothing for anything else.
-std::optional<Token> parse_token(std::string_view hex);
+// The match token as written in CF_MATCH_TOKEN and typed by players: either
+// 32 hex digits (16 bytes; the rest of the token is zero) or 43 characters of
+// unpadded base64url (32 bytes, the form the deploy host generates). Nothing
+// for anything else.
+std::optional<Token> parse_token(std::string_view text);
 
 enum class MsgType : std::uint8_t { Hello = 1, Welcome = 2, Refused = 3, Inputs = 4, Update = 5 };
 enum class RefuseReason : std::uint8_t { Version = 1, Token = 2, Full = 3 };

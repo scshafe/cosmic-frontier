@@ -50,21 +50,49 @@ bool decode_header(BitReader& in, UpdateMsg& m) {
 
 }  // namespace
 
-std::optional<Token> parse_token(std::string_view hex) {
-  if (hex.size() != 2 * kTokenBytes) return std::nullopt;
-  auto nibble = [](char c) -> int {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-  };
-  Token t;
-  for (std::size_t i = 0; i < kTokenBytes; ++i) {
-    const int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
-    if (hi < 0 || lo < 0) return std::nullopt;
-    t[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+std::optional<Token> parse_token(std::string_view text) {
+  Token t{};
+  if (text.size() == 32) {
+    auto nibble = [](char c) -> int {
+      if (c >= '0' && c <= '9') return c - '0';
+      if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+      if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+      return -1;
+    };
+    for (std::size_t i = 0; i < 16; ++i) {
+      const int hi = nibble(text[2 * i]), lo = nibble(text[2 * i + 1]);
+      if (hi < 0 || lo < 0) return std::nullopt;
+      t[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+    }
+    return t;
   }
-  return t;
+  if (text.size() == 43) {  // 256 bits: 42 full sextets and 4 bits of a last one
+    auto sextet = [](char c) -> int {
+      if (c >= 'A' && c <= 'Z') return c - 'A';
+      if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+      if (c >= '0' && c <= '9') return c - '0' + 52;
+      if (c == '-') return 62;
+      if (c == '_') return 63;
+      return -1;
+    };
+    std::uint32_t acc = 0;
+    int bits = 0;
+    std::size_t out = 0;
+    for (char c : text) {
+      const int v = sextet(c);
+      if (v < 0) return std::nullopt;
+      acc = (acc << 6) | static_cast<std::uint32_t>(v);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        t[out++] = static_cast<std::uint8_t>(acc >> bits);
+        acc &= (1u << bits) - 1;
+      }
+    }
+    if (out != 32 || acc != 0) return std::nullopt;  // the 2 bits left over must be zero (canonical form)
+    return t;
+  }
+  return std::nullopt;
 }
 
 const net::Schema& player_schema() {

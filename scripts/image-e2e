@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Builds the server and bot images and plays three bots against the server,
-# container to container over UDP. CI's image job runs it.
+# container to container over UDP. CI's image job runs it. The server runs as
+# deploy/stack/compose.yaml runs it (read-only, no capabilities, the host's
+# generated token form), and its health check is the compose healthcheck's
+# own command.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker build -q -t cf-server:ci . >/dev/null
 docker build -q --target bot -t cf-bot:ci . >/dev/null
-token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+token=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
 net=cf-e2e-$$
 docker network create "$net" >/dev/null
 cleanup() { docker rm -f "cf-srv-$$" >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --name "cf-srv-$$" --network "$net" -e CF_MATCH_TOKEN="$token" cf-server:ci >/dev/null
+docker run -d --name "cf-srv-$$" --network "$net" --read-only --cap-drop ALL \
+  --security-opt no-new-privileges:true --user 65534:65534 -e CF_MATCH_TOKEN="$token" cf-server:ci >/dev/null
 sleep 1
+# The healthcheck in deploy/stack/compose.yaml, word for word.
+docker exec "cf-srv-$$" bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 &&
+  printf "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n" >&3 &&
+  head -n 1 <&3 | grep -q " 200 "' || { echo "health check failed"; docker logs "cf-srv-$$"; exit 1; }
 docker run --rm --network "$net" -e CF_MATCH_TOKEN="$token" cf-bot:ci --server "cf-srv-$$:7777" --bots 3 --seconds 5
-docker logs "cf-srv-$$" | head -3
+docker logs "cf-srv-$$" | head -4
 echo "image-e2e: ok"

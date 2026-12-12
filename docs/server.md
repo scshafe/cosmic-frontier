@@ -8,19 +8,24 @@ milestone 5.)
 
 ```sh
 docker build -t cosmic-frontier-server .
-docker run -e CF_MATCH_TOKEN=<32 hex digits> -p 7777:7777/udp cosmic-frontier-server
+docker run -e CF_MATCH_TOKEN=<token> -p 7777:7777/udp cosmic-frontier-server
 ```
 
-- **Port:** UDP 7777 inside the container. Players need to reach it over UDP;
-  nothing else is listened on.
-- **Secret:** `CF_MATCH_TOKEN`, 32 hex digits (16 random bytes, for example
-  `od -An -N16 -tx1 /dev/urandom | tr -d ' \n'`). It is read from the
-  environment only and never logged; the server refuses to start without it.
+- **Port:** UDP 7777 inside the container. Players need to reach it over UDP.
+- **Health:** `GET /healthz` on TCP 127.0.0.1:8080 inside the container
+  answers `{"status":"ok","players":..,"seats":..,"steps":..}`; anything else
+  is 404. It is answered by the game loop itself, so a stalled loop fails it.
+  The deploy probes it through `tailscale serve` (`deploy/stack/`).
+- **Secret:** `CF_MATCH_TOKEN`, either 32 hex digits (16 random bytes, for
+  example `od -An -N16 -tx1 /dev/urandom | tr -d ' \n'`) or 43 characters of
+  unpadded base64url (32 random bytes, the form the deploy host generates). It
+  is read from the environment only and never logged; the server refuses to
+  start without it. Players type the same text into the app.
   Everyone in the match uses the same token for now, so it is shared with the
   players and should be changed when the group changes.
 - **Options** (the image's default is the first level and 8 seats):
   `--port`, `--level PATH`, `--seats N` (1 to 64), `--ipv6` (bind `::`
-  instead of `0.0.0.0`).
+  instead of `0.0.0.0`), `--health-port N` (the image sets 8080).
 - **Runs as** nobody (65534), on `debian:trixie-slim`, about 120 MB.
 - **CPU:** Jolt is built for x86-64 with AVX2. At 8 players a step takes about
   25 µs of 16.7 ms; the process is single-threaded and sleeps between steps.
@@ -38,10 +43,8 @@ Each bot prints whether it played, its updates, corrections and round trip.
 The round trip shown includes up to one step (16.7 ms) of holding at each end,
 because both sides work in steps.
 
-## On the tailnet (milestone 3, the owner session's work)
+## On the tailnet
 
-What the deploy needs: the image built from this repository, run on the PC's
-tailnet node with UDP 7777 reachable from the players' Macs, and
-`CF_MATCH_TOKEN` supplied from the stack's `.env` by name. netplay-kit's
-design, "Network path (measured)", shows UDP reaches a service in a userspace
-Tailscale sidecar's network namespace with no published port.
+`deploy/stack/README.md`: the stack (a Tailscale sidecar and the server in its
+network namespace, UDP 7777 on the node `cosmic-frontier`), deployed by the
+runner lane on a merge to `main`.

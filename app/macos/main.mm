@@ -186,7 +186,7 @@ std::string level_path() {
   serverField.placeholderString = @"host:7777";
   serverField.stringValue = *server ? *server : @"";
   NSTextField* tokenField = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
-  tokenField.placeholderString = @"match token, 32 hex digits";
+  tokenField.placeholderString = @"match token";
   tokenField.stringValue = *token ? *token : @"";
   NSView* fields = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 320, 56)];
   [fields addSubview:serverField];
@@ -236,7 +236,7 @@ std::string level_path() {
     address = cf::resolve_host_port(server ? server.UTF8String : "");
     parsedToken = cf::parse_token(token ? token.UTF8String : "");
     if (!address) note = @"That server address was not understood or not found. Use host:port, for example 100.64.0.1:7777.";
-    else if (!parsedToken) note = @"The match token is 32 hex digits (0-9, a-f).";
+    else if (!parsedToken) note = @"The match token is 32 hex digits, or 43 letters, digits, - and _ (as the server was given it).";
     else break;
   }
   std::string error;
