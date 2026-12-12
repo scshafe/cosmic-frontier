@@ -15,6 +15,8 @@ constexpr int kOwnPosBits = 21;   // own: 1/512 m, within 2 km
 constexpr int kOwnVelBits = 16;   // own: 1/256 m/s, within 128 m/s
 constexpr int kBaselineBits = 6;  // baseline_seq = seq - (1..63)
 constexpr float kOthersPosScale = 64.0f;
+constexpr int kSeatBits = 6;      // kMaxPlayers = 64
+static_assert(kMaxPlayers == 1u << kSeatBits);
 
 std::int32_t clamp_bits(std::int32_t v, int bits) {
   const std::int32_t lim = 1 << (bits - 1);
@@ -98,8 +100,8 @@ std::optional<Token> parse_token(std::string_view text) {
 const net::Schema& player_schema() {
   static const net::Schema schema{{
       {kPosBits, 7}, {kPosBits, 7}, {kPosBits, 7},  // x, y, z
-      {8, 0},                                       // yaw
-      {8, 0},                                       // pitch
+      {8, 4},                                       // yaw: aim moves a little most updates
+      {8, 4},                                       // pitch
       {1, 0},                                       // on ground
   }};
   return schema;
@@ -213,6 +215,7 @@ std::vector<std::uint8_t> encode(const InputsMsg& m) {
     w.write(in.buttons, 8);
     w.write(in.yaw, 16);
     w.write(static_cast<std::uint16_t>(in.pitch), 16);
+    if (in.held(kFire)) w.write(in.view_delay, 8);
   }
   return w.finish();
 }
@@ -231,6 +234,7 @@ std::optional<InputsMsg> decode_inputs(std::span<const std::uint8_t> msg) {
     in.yaw = static_cast<std::uint16_t>(r.read(16));
     in.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(r.read(16)));
     if (in.pitch < -kPitchLimit || in.pitch > kPitchLimit) return std::nullopt;
+    if (in.held(kFire)) in.view_delay = static_cast<std::uint8_t>(r.read(8));
     m.inputs.push_back(in);
   }
   if (!r.ok() || r.remaining() >= 8) return std::nullopt;  // only padding may follow
@@ -250,7 +254,31 @@ std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseli
     for (int i = 0; i < 3; ++i) w.write(net::to_bits(m.own.vel[i], kOwnVelBits), kOwnVelBits);
     w.write_bool(m.own.on_ground);
   }
+  w.write(m.health, 7);
+  if (m.health == 0) w.write(m.respawn_in, 8);
   net::encode_delta(player_schema(), baseline, m.others, w);
+  w.write_bool(!m.shots.empty());
+  if (!m.shots.empty()) {
+    w.write_varint(static_cast<std::uint32_t>(m.shots.size()));
+    for (const ShotEvent& e : m.shots) {
+      w.write(e.shooter, kSeatBits);
+      for (float v : e.end)
+        w.write(net::to_bits(clamp_bits(static_cast<std::int32_t>(std::lround(v * kOthersPosScale)), kPosBits), kPosBits),
+                kPosBits);
+    }
+  }
+  w.write_bool(!m.events.empty());
+  if (!m.events.empty()) {
+    w.write_varint(static_cast<std::uint32_t>(m.events.size()));
+    w.write(m.first_event_id, 16);
+    for (const GameEvent& e : m.events) {
+      w.write(static_cast<std::uint32_t>(e.type), 1);
+      w.write(e.shooter, kSeatBits);
+      w.write(e.victim, kSeatBits);
+      if (e.type == EventType::Hit) w.write(e.damage, 7);
+      w.write_bool(e.head);
+    }
+  }
   return w.finish();
 }
 
@@ -273,11 +301,42 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
     for (int i = 0; i < 3; ++i) m.own.vel[i] = net::from_bits(r.read(kOwnVelBits), kOwnVelBits);
     m.own.on_ground = r.read_bool();
   }
+  m.health = static_cast<std::uint8_t>(r.read(7));
+  if (m.health > kMaxHealth) return std::nullopt;
+  if (m.health == 0) m.respawn_in = static_cast<std::uint8_t>(r.read(8));
   auto others = net::decode_delta(player_schema(), baseline, r);
-  if (!others || !r.ok() || r.remaining() >= 8) return std::nullopt;
+  if (!others || !r.ok()) return std::nullopt;
   for (const auto& e : *others)
     if (e.id == 0 || e.id > kMaxPlayers) return std::nullopt;
   m.others = std::move(*others);
+  if (r.read_bool()) {
+    const std::uint32_t n = r.read_varint();
+    if (!r.ok() || n == 0 || n > kMaxShotsPerUpdate) return std::nullopt;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      ShotEvent e;
+      e.shooter = static_cast<std::uint8_t>(r.read(kSeatBits));
+      for (float& v : e.end) v = static_cast<float>(net::from_bits(r.read(kPosBits), kPosBits)) / kOthersPosScale;
+      m.shots.push_back(e);
+    }
+  }
+  if (r.read_bool()) {
+    const std::uint32_t n = r.read_varint();
+    if (!r.ok() || n == 0 || n > kMaxEventsPerUpdate) return std::nullopt;
+    m.first_event_id = static_cast<std::uint16_t>(r.read(16));
+    for (std::uint32_t i = 0; i < n; ++i) {
+      GameEvent e;
+      e.type = static_cast<EventType>(r.read(1));
+      e.shooter = static_cast<std::uint8_t>(r.read(kSeatBits));
+      e.victim = static_cast<std::uint8_t>(r.read(kSeatBits));
+      if (e.type == EventType::Hit) {
+        e.damage = static_cast<std::uint8_t>(r.read(7));
+        if (e.damage == 0 || e.damage > kMaxHealth) return std::nullopt;
+      }
+      e.head = r.read_bool();
+      m.events.push_back(e);
+    }
+  }
+  if (!r.ok() || r.remaining() >= 8) return std::nullopt;
   return m;
 }
 

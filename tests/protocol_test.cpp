@@ -50,6 +50,18 @@ int main() {
     auto extra = b;
     extra.push_back(0);
     CHECK(!decode_inputs(extra));
+    // A fire input carries its view delay (one byte more); others do not.
+    InputsMsg fire = m;
+    fire.inputs[1].buttons = kFire | kForward;
+    fire.inputs[1].view_delay = 97;
+    fire.inputs[0].view_delay = 0;
+    auto fb = encode(fire);
+    auto fback = decode_inputs(fb);
+    CHECK(fback && fback->inputs == fire.inputs && fb.size() == b.size() + 1);
+    InputsMsg stray = m;  // a view delay without fire is not sent
+    stray.inputs[0].view_delay = 5;
+    auto sback = decode_inputs(encode(stray));
+    CHECK(sback && sback->inputs[0].view_delay == 0);
   }
   {  // players as entities: position to 1/64 m, yaw and pitch to 8 bits
     PlayerState p;
@@ -101,6 +113,37 @@ int main() {
     auto d = decode_update(delta, &base);
     CHECK(d && d->others == m.others);
     CHECK(!decode_update(delta, nullptr));  // the baseline is needed
+  }
+  {  // updates with health, shots and events; and the same while down
+    UpdateMsg m;
+    m.seq = 7;
+    m.last_step = 300;
+    m.has_own = true;
+    m.health = 60;
+    const auto plain = encode(m, nullptr);
+    m.shots = {ShotEvent{3, {1.5f, 2.0f, -20.25f}}, ShotEvent{63, {-100.0f, 0.0f, 99.984375f}}};
+    m.first_event_id = 65535;  // the ids wrap
+    m.events = {GameEvent{EventType::Hit, 3, 0, 20, false}, GameEvent{EventType::Hit, 0, 3, 40, true},
+                GameEvent{EventType::Kill, 0, 3, 0, true}};
+    auto bytes = encode(m, nullptr);
+    CHECK(bytes.size() <= plain.size() + 2 * 8 + 3 * 3 + 3);
+    auto back = decode_update(bytes, nullptr);
+    CHECK(back && back->health == 60 && back->shots == m.shots && back->events == m.events &&
+          back->first_event_id == 65535);
+    UpdateMsg down;
+    down.seq = 8;
+    down.has_own = false;
+    down.health = 0;
+    down.respawn_in = 123;
+    auto dback = decode_update(encode(down, nullptr), nullptr);
+    CHECK(dback && !dback->has_own && dback->health == 0 && dback->respawn_in == 123);
+    // Malformed: health over the maximum, a hit of no damage.
+    UpdateMsg bad = m;
+    bad.health = 101;
+    CHECK(!decode_update(encode(bad, nullptr), nullptr));
+    bad = m;
+    bad.events[0].damage = 0;
+    CHECK(!decode_update(encode(bad, nullptr), nullptr));
   }
   {  // tokens
     auto t = parse_token("00112233445566778899aabbccddeeFF");

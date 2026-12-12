@@ -16,7 +16,13 @@
 //   clock a few percent faster or slower to keep that near target_lead, and
 //   jumps when it is far off.
 // - Other players are drawn interp_delay steps in the past, between the two
-//   updates around that time.
+//   updates around that time. A fire input says how far back that was
+//   (Input::view_delay), so the server judges the shot against what was on
+//   this screen.
+// - While this client's player is down, its own player does not move; the
+//   first update after the respawn puts it where the server placed it.
+// - Shots, hits and kills arrive in updates; take_shots() and take_events()
+//   hand each one over once.
 
 #include <cstdint>
 #include <deque>
@@ -51,6 +57,9 @@ struct ClientMatchStats {
   std::uint64_t replayed_steps = 0;
   std::uint64_t clock_jumps = 0;
   double correction_distance_sum = 0;  // metres, over corrections
+  std::uint64_t respawns = 0;          // back after being down (not counted as corrections)
+  std::uint64_t events = 0;            // hits and kills handed over
+  std::uint64_t events_repeated = 0;   // copies already seen
 };
 
 class ClientMatch {
@@ -90,6 +99,19 @@ class ClientMatch {
   // Another player as drawn now (interpolated), if the client has seen it.
   std::optional<PlayerState> other(std::size_t seat) const;
   double render_step() const { return render_step_; }
+
+  // Health from the newest update, and while down, steps until back.
+  int health() const { return health_; }
+  bool down() const { return down_; }
+  int respawn_in() const { return respawn_in_; }
+
+  // Others' shots and the hits and kills received since the last call.
+  std::vector<ShotEvent> take_shots();
+  std::vector<GameEvent> take_events();
+
+  // The client's world: the level, its own player and the others as last
+  // placed. For a bot's eyes (lines of sight); null before joining.
+  const World* world() const { return world_.get(); }
 
   const ClientMatchStats& stats() const { return stats_; }
 
@@ -135,6 +157,13 @@ class ClientMatch {
   bool force_replay_ = false;  // after a clock jump the next update replays regardless
 
   PlayerState prev_own_;
+  int health_ = kMaxHealth;
+  bool down_ = false;
+  bool respawned_ = false;  // the next own state is the respawn, not a misprediction
+  int respawn_in_ = 0;
+  std::uint16_t next_event_id_ = 0;
+  std::vector<ShotEvent> shots_;
+  std::vector<GameEvent> events_;
   std::vector<Predicted> predicted_;
   std::deque<Received> received_;   // newest last; baselines and interpolation
   std::uint32_t newest_seq_ = 0;

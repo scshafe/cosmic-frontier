@@ -29,7 +29,8 @@ add_library(cosmic_frontier_core
   src/net/delta.cpp
   src/protocol.cpp
   src/server_match.cpp
-  src/client_match.cpp)
+  src/client_match.cpp
+  src/combat.cpp)
 add_library(cosmic_frontier::cosmic_frontier_core ALIAS cosmic_frontier_core)
 target_include_directories(cosmic_frontier_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -89,7 +90,7 @@ include(CTest)
 if(BUILD_TESTING)
   set(CF_LEVELS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/levels")
   set(CF_GOLDEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden")
-  foreach(name smoke input level movement determinism bot net protocol netcode)
+  foreach(name smoke input level movement determinism bot net protocol netcode combat)
     add_executable(cf_${name}_test tests/${name}_test.cpp)
     target_link_libraries(cf_${name}_test PRIVATE cosmic_frontier::cosmic_frontier_core)
     target_compile_options(cf_${name}_test PRIVATE ${CF_FP_FLAGS})
@@ -117,6 +118,7 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME cf_loadtest_8 COMMAND cf_loadtest --players 8 --seconds 20 --check)
   add_test(NAME cf_loadtest_64 COMMAND cf_loadtest --players 64 --seconds 10 --check)
+  add_test(NAME cf_loadtest_64_worst COMMAND cf_loadtest --players 64 --seconds 10 --check --no-damage)
 
   # The real executables over UDP on loopback.
   add_test(NAME cf_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/e2e $<TARGET_FILE:cf_server> $<TARGET_FILE:cf_bot>)

@@ -83,6 +83,14 @@ class World {
   // Takes a seat out of the world or puts it back at its spawn point.
   void set_active(std::size_t seat, bool active);
   void respawn(std::size_t seat);
+  // Puts a player at one of the level's spawn points (index into
+  // level().spawns), standing still and facing the spawn's direction.
+  void spawn_at(std::size_t seat, std::size_t spawn);
+
+  // The distance along a ray to the first solid box of the level, or
+  // max_distance if it hits none first. dir must be unit length. Players are
+  // not hit: combat.hpp tests them separately.
+  float level_ray(const float origin[3], const float dir[3], float max_distance) const;
 
   std::uint64_t steps() const { return steps_; }
   std::size_t player_count() const;

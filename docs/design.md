@@ -485,6 +485,29 @@ packet costs 64 bytes of headers before any game data. Fixing that is a
 netplay-kit change (see "What I need from the owner session"); it would bring
 the 8-player wire figure to about 3.6 KB/s.
 
+**Measured at milestone 4** (the same, with bots that aim and shoot: six
+shots a second while someone is in sight). "Fighting" is a normal match:
+players go down and are out of the world for three seconds, which makes it
+cheaper than milestone 2's walking. "No damage" is the worst case: shots are
+fired, judged and sent, but nobody goes down, so everyone is simulated and
+sent all the time.
+
+| What | 8, fighting | 8, no damage | 64, fighting | 64, no damage |
+| --- | --- | --- | --- | --- |
+| Server to each player, game payload | 1.21 KB/s | 2.13 KB/s | 6.31 KB/s | 11.6 KB/s |
+| Server to each player, on the wire | 7.07 KB/s | 7.98 KB/s | 12.2 KB/s | 17.4 KB/s |
+| Each player to server, game payload | 1.40 KB/s | 1.48 KB/s | 1.38 KB/s | 1.40 KB/s |
+| Server time per step, median | 9 µs | 28 µs | 0.19 ms | 1.0 ms |
+| Shots, hits, take-downs a minute | 693, 399, 81 | 2013, 1977, 0 | 3372, 2940, 642 | 7110, 7050, 0 |
+
+Every figure is inside its budget. What shooting costs: a fire input carries
+one more byte; each update carries the others' shots since the last one
+(about 8 bytes each, sent once) and the hits and take-downs this player has
+not confirmed (about 3 bytes each, repeated until confirmed); and players who
+aim move their view every update, which is most of the growth from
+milestone 2 at 64 (yaw and pitch now send a small difference in 5 bits
+instead of 8 when the aim moved a little).
+
 How they are measured:
 
 - **`cf_loadtest`** (a test executable, milestone 2): one server and N bots in
@@ -567,6 +590,17 @@ How they are measured:
    takes the deploy host's generated form (protocol version 2).
 4. **Shooting.** The hitscan rifle, health, the server's rewind check, hit
    markers, death and respawn, simple sounds, crosshair. Bots aim and shoot.
+   **First half built** (the rules, headless): `combat.hpp` (the rifle: 20 a
+   body hit, 40 a head hit, six shots a second, 100 health; respawn after 3
+   seconds at the spawn point farthest from everyone), the server's rewind
+   (where everyone was for the last 32 steps; a fire input says how far back
+   its screen was; at most 200 ms), shots and events in the updates (protocol
+   version 3), the client stopping its player while down, and bots that see,
+   aim (with a reaction time, a turn speed and a wandering aim) and shoot.
+   `tests/combat_test.cpp`, a shooting case in `tests/netcode_test.cpp`, and
+   the load test's bots fight. The second half is what the player sees and
+   hears: crosshair, hit markers, tracers, the rifle, sounds, health and the
+   kill feed in the Mac app.
 5. **A match with a score.** Free-for-all to 15 or 10 minutes, scoreboard,
    end screen; through netplay-kit's lobby and home page once the hosting
    change (decision 7) has landed there; server-side bots fill seats.
@@ -584,6 +618,16 @@ How they are measured:
   "What the host has": host.conf, `tag:cosmic-frontier` with UDP 7777, the
   keys, the runner labelled `cosmic-frontier-prod`), and two Macs to try it
   on.
+- Found at milestone 4, a question on decision 10 (not blocking): the 200 ms
+  shot rewind was chosen expecting a shooter's screen to be "a round trip
+  plus about 70 ms" behind. Measured, it is a round trip plus about 140 ms
+  (the input arrives two steps early on purpose, both ends work in whole
+  steps, an update is on average one step old, and others are drawn four
+  steps back). At a 40 ms round trip shots are judged 181 ms back, so 200 ms
+  covers round trips up to about 60 ms; a friend on a relayed path (80 ms or
+  more) would have to lead targets. My recommendation: raise it to 250 ms
+  (one number), or keep 200 ms and accept that for relayed friends. Built
+  with 200 ms as decided until the owner says otherwise.
 - At milestone 5: netplay-kit's change to host a non-rollback match, taken to
   that project's agent (I will write the request with the exact interface).
 - Not blocking, found at milestone 2: netplay-kit's transport sends an
