@@ -14,6 +14,8 @@ using net::BitWriter;
 constexpr int kPosBits = 18;      // others: 1/64 m
 constexpr int kOwnPosBits = 21;   // own: 1/512 m, within 2 km
 constexpr int kOwnVelBits = 16;   // own: 1/256 m/s, within 128 m/s
+constexpr int kFuelBits = 7;      // own: boost fuel, 0..kBoostFuelSteps
+static_assert(kBoostFuelSteps < (1 << kFuelBits));
 constexpr int kBaselineBits = 6;  // baseline_seq = seq - (1..63)
 constexpr float kOthersPosScale = 64.0f;
 constexpr int kSeatBits = 6;      // kMaxPlayers = 64
@@ -104,6 +106,7 @@ const net::Schema& player_schema() {
       {8, 4},                                       // yaw: aim moves a little most updates
       {8, 4},                                       // pitch
       {1, 0},                                       // on ground
+      {1, 0},                                       // boosting (the jet flame)
   }};
   return schema;
 }
@@ -117,6 +120,7 @@ net::Entity player_entity(std::size_t seat, const PlayerState& p) {
   e.values[3] = static_cast<std::uint32_t>(p.yaw >> 8);
   e.values[4] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(p.pitch) >> 8) & 0xff;
   e.values[5] = p.on_ground ? 1u : 0u;
+  e.values[6] = p.boosting ? 1u : 0u;
   return e;
 }
 
@@ -126,6 +130,7 @@ PlayerState player_from_entity(const net::Entity& e) {
   p.yaw = static_cast<std::uint16_t>(e.values[3] << 8);
   p.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(e.values[4] << 8));
   p.on_ground = e.values[5] != 0;
+  p.boosting = e.values[6] != 0;
   return p;
 }
 
@@ -136,6 +141,7 @@ OwnState own_state(const PlayerState& p) {
     o.vel[i] = clamp_bits(static_cast<std::int32_t>(std::lround(p.vel[i] / kVelocityQuantum)), kOwnVelBits);
   }
   o.on_ground = p.on_ground;
+  o.fuel = p.fuel;
   return o;
 }
 
@@ -146,6 +152,7 @@ PlayerState player_from_own(const OwnState& o, std::uint16_t yaw, std::int16_t p
     p.vel[i] = static_cast<float>(o.vel[i]) * kVelocityQuantum;
   }
   p.on_ground = o.on_ground;
+  p.fuel = o.fuel;
   p.yaw = yaw;
   p.pitch = pitch;
   return p;
@@ -254,6 +261,7 @@ std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseli
     for (int i = 0; i < 3; ++i) w.write(net::to_bits(m.own.pos[i], kOwnPosBits), kOwnPosBits);
     for (int i = 0; i < 3; ++i) w.write(net::to_bits(m.own.vel[i], kOwnVelBits), kOwnVelBits);
     w.write_bool(m.own.on_ground);
+    w.write(m.own.fuel, kFuelBits);
   }
   w.write(m.health, 7);
   if (m.health == 0) w.write(m.respawn_in, 8);
@@ -317,6 +325,8 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
     for (int i = 0; i < 3; ++i) m.own.pos[i] = net::from_bits(r.read(kOwnPosBits), kOwnPosBits);
     for (int i = 0; i < 3; ++i) m.own.vel[i] = net::from_bits(r.read(kOwnVelBits), kOwnVelBits);
     m.own.on_ground = r.read_bool();
+    m.own.fuel = static_cast<std::uint8_t>(r.read(kFuelBits));
+    if (m.own.fuel > kBoostFuelSteps) return std::nullopt;
   }
   m.health = static_cast<std::uint8_t>(r.read(7));
   if (m.health > kMaxHealth) return std::nullopt;

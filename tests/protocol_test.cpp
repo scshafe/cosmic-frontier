@@ -71,7 +71,9 @@ int main() {
     p.yaw = 0x1234;
     p.pitch = -8000;
     p.on_ground = true;
+    p.boosting = true;
     PlayerState q = player_from_entity(player_entity(5, p));
+    CHECK(q.boosting);
     CHECK(player_entity(5, p).id == 6);
     for (int i = 0; i < 3; ++i) CHECK(std::fabs(q.pos[i] - p.pos[i]) <= 1.0f / 128);
     CHECK(q.yaw == 0x1200);
@@ -81,8 +83,10 @@ int main() {
     own.pos[0] = 1.5f + 3.0f / 512;
     own.vel[2] = -6.0f + 1.0f / 256;
     own.on_ground = true;
+    own.fuel = 37;
     PlayerState o = player_from_own(own_state(own), 1, 2);
     CHECK(o.pos[0] == own.pos[0] && o.vel[2] == own.vel[2] && o.on_ground && o.yaw == 1 && o.pitch == 2);
+    CHECK(o.fuel == 37);
   }
   {  // updates, with and without a baseline
     UpdateMsg m;
@@ -93,6 +97,7 @@ int main() {
     m.own.pos[0] = -512000;
     m.own.vel[1] = 32767;
     m.own.on_ground = true;
+    m.own.fuel = kBoostFuelSteps;
     PlayerState a, b;
     a.pos[0] = 3;
     b.pos[2] = -7;

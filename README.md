@@ -41,8 +41,9 @@ It opens on the lobby: type the lobby's address
 Room: seats for people, bots, take-downs to win, minutes) or pick one and
 Join. Tick Ready; when everyone has, the match starts in the game window,
 and after it the lobby comes back. Click in the game window to aim with the
-mouse, Esc to let go of it; WASD or the arrow keys move, Space jumps, the
-left mouse button fires, Tab shows the scoreboard, Cmd-Q quits.
+mouse, Esc to let go of it; WASD or the arrow keys move, Space jumps, Shift
+boosts (the jetpack: 1.5 s of fuel, the blue bar, refilling on the ground),
+the left mouse button fires, Tab shows the scoreboard, Cmd-Q quits.
 
 File > Connect to a Server Directly (Cmd-D) asks instead for a `cf_server`'s
 address (`host:7777`) and match token; setting `CF_SERVER` and

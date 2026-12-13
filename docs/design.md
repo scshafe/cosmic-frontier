@@ -546,7 +546,7 @@ How they are measured:
    inputs; a bot brain that wanders; a cross-platform golden-hash test of a
    scripted run on both CI machines. No network, no window.
    **Built.** `World` (`include/cosmic_frontier/world.hpp`), `Input`, the level
-   format and `levels/box.level` (40 m square, 4 m walls, a raised floor at
+   format and `levels/box.level` (40 m square, 4 m walls (12 m since the boost), a raised floor at
    1.5 m up a 20-degree ramp, three 25 cm steps, four pillars, eight spawn
    points), `WanderBot`, and decision `0001-jolt-pin.md`. Movement: 6 m/s on
    foot, jumps about 1.2 m high, gravity 20 m/s², 46-degree slopes walkable;
@@ -694,7 +694,28 @@ How they are measured:
    the lobby.
 6. **Your choices.** Boost (decision 2), the pickup projectile weapon
    (decision 4), the setting's look for a second level (decision 1), team
-   deathmatch, characters (decision 6). Move the network mode to netplay-kit.
+   deathmatch, characters (decision 6). Move the network mode to netplay-kit
+   (done at milestone 5: the lobby and netplay-kit's game server).
+   **Boost built** (decision 2, B):
+   - *How it plays:* hold Shift for a jetpack push upwards: from the ground
+     it lifts off, in the air it climbs at up to 5 m/s (gravity is 20 m/s^2,
+     the push 34). A full tank is 1.5 s of pushing, about 6 m up from the
+     ground; it refills on the ground in 1.5 s, and is full at every
+     respawn. While a jump is still rising faster than 5 m/s the boost waits
+     and burns nothing, so jump-then-boost reaches highest (about 8 m).
+   - *Seen:* a jetpack on every suit's back, with an orange flame while it
+     pushes; your own fuel as a blue bar above the health bar.
+   - *Levels:* the box room's walls go from 4 m to 12 m, above what a jump
+     and a full tank reach from the raised floor. Any player more than 50 m
+     below the floor (a gap in a level, a way over a wall) is put back at
+     their spawn point, by the simulation itself, so the client predicts it.
+   - *On the wire* (protocol version 6): your own update carries your fuel
+     (7 bits, so prediction agrees exactly); everyone else's carries one
+     "boosting" bit, sent only when it changes. Measured: +2% on the bytes
+     the server sends each player (1292 against 1268 B/s at 8 players,
+     6707 against 6583 at 64); nothing more upwards (the boost is a button
+     bit that was already sent).
+   - *Not yet:* the server's bots do not boost, and the boost has no sound.
 7. **Scale.** "Send only what is near" and less frequent updates for distant
    players, built when the 64-player numbers call for it; several matches per
    server process.

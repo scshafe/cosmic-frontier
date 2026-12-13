@@ -135,7 +135,8 @@ int main() {
     const Level box = must_load(CF_LEVELS_DIR "/box.level");
     World a(box, 1);
     auto input_at = [](int i) {
-      return hold(static_cast<std::uint8_t>(kForward | (i % 50 == 0 ? kJump : 0) | ((i / 70) % 2 ? kLeft : 0)),
+      return hold(static_cast<std::uint8_t>(kForward | (i % 50 == 0 ? kJump : 0) | ((i / 70) % 2 ? kLeft : 0) |
+                                            (i % 160 < 45 ? kBoost : 0)),
                   static_cast<std::uint16_t>(i * 151));
     };
     int mismatches = 0;
@@ -153,7 +154,7 @@ int main() {
       const auto& x = a2.player(0);
       const auto& y = b.player(0);
       if (std::memcmp(x.pos, y.pos, sizeof x.pos) != 0 || std::memcmp(x.vel, y.vel, sizeof x.vel) != 0 ||
-          x.on_ground != y.on_ground)
+          x.on_ground != y.on_ground || x.fuel != y.fuel || x.boosting != y.boosting)
         ++mismatches;
     }
     CHECK(mismatches == 0);
@@ -173,6 +174,57 @@ int main() {
       if (std::memcmp(d.player(0).pos, trace.back().pos, sizeof trace.back().pos) != 0) ++diverged;
     }
     CHECK(diverged == 0);
+  }
+  {  // The boost: lifts off the ground, climbs no faster than its rise speed,
+     // spends a step of fuel per step, stops when empty, refills on the ground.
+    const MoveTuning t;
+    World w(room, 1);
+    run(w, {hold(0)}, 30);
+    const auto& p = w.player(0);
+    CHECK(p.fuel == kBoostFuelSteps && !p.boosting);
+    run(w, {hold(kBoost)}, 1);
+    CHECK(p.boosting && p.fuel == kBoostFuelSteps - 1);
+    CHECK(p.vel[1] > 0);
+    run(w, {hold(kBoost)}, 40);
+    CHECK(!p.on_ground);
+    CHECK(std::fabs(p.vel[1] - t.boost_rise_speed) < 0.01f);  // at the rise speed after 0.36 s
+    run(w, {hold(kBoost)}, kBoostFuelSteps - 41);
+    CHECK(p.fuel == 0);
+    const float top = p.pos[1];
+    CHECK(top > 5.0f && top < 7.5f);  // a full tank from the ground: about 6 m
+    run(w, {hold(kBoost)}, 1);
+    CHECK(!p.boosting && p.fuel == 0);  // empty: holding it does nothing, and it falls
+    CHECK(p.vel[1] < t.boost_rise_speed);
+    run(w, {hold(kBoost)}, 30);
+    CHECK(p.fuel == 0);  // no refill in the air
+    run(w, {hold(0)}, 120);  // lands
+    CHECK(p.on_ground);
+    CHECK(p.fuel > 0);
+    run(w, {hold(0)}, kBoostFuelSteps);
+    CHECK(p.fuel == kBoostFuelSteps);
+    // A jump's faster start is kept, not added to, and burns no fuel.
+    run(w, {hold(kJump | kBoost)}, 1);
+    CHECK(std::fabs(p.vel[1] - t.jump_speed) < 0.6f);
+    CHECK(p.vel[1] <= t.jump_speed + 1e-3f);
+    CHECK(!p.boosting && p.fuel == kBoostFuelSteps);
+    run(w, {hold(kBoost)}, 30);  // and once it slows to the rise speed, the boost holds it there
+    CHECK(p.boosting && std::fabs(p.vel[1] - t.boost_rise_speed) < 0.01f);
+    // A respawn fills the tank.
+    run(w, {hold(kBoost)}, 30);
+    w.respawn(0);
+    CHECK(p.fuel == kBoostFuelSteps && !p.boosting);
+  }
+  {  // Off the edge of the level and falling: back at the spawn point.
+    World w(room, 1);
+    PlayerState off = w.player(0);
+    off.pos[0] = 30.0f;  // past the 20 m floor
+    off.pos[1] = -49.9f;
+    off.vel[1] = -20.0f;
+    off.fuel = 3;
+    w.set_player(0, off);
+    run(w, {hold(0)}, 1);
+    CHECK(w.player(0).pos[0] == 0.0f && w.player(0).pos[1] > -0.1f);
+    CHECK(w.player(0).fuel == kBoostFuelSteps);
   }
   {  // An inactive seat is not simulated and does not block anyone.
     World w(room, 2);  // at x = 0 and x = 3

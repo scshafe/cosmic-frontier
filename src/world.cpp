@@ -231,6 +231,16 @@ void World::step_player(std::size_t seat, const Input& in) {
   } else {
     vertical = std::max(vertical - t.gravity * kStepSeconds, -t.max_fall_speed);
   }
+  // The boost: from the ground it lifts off; in the air it climbs, but never
+  // faster than its rise speed. While already rising faster (a jump's start)
+  // it does nothing and burns no fuel.
+  p.boosting = in.held(kBoost) && p.fuel > 0 && vertical < t.boost_rise_speed;
+  if (p.boosting) {
+    vertical = std::min(vertical + t.boost_accel * kStepSeconds, t.boost_rise_speed);
+    --p.fuel;
+  } else if (grounded && p.fuel < kBoostFuelSteps) {
+    ++p.fuel;
+  }
   c.SetLinearVelocity(horizontal + Vec3(0, vertical, 0));
   CharacterVirtual::ExtendedUpdateSettings update;
   c.ExtendedUpdate(kStepSeconds, Vec3(0, -t.gravity, 0), update, w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
@@ -246,6 +256,8 @@ void World::step_player(std::size_t seat, const Input& in) {
                            quantise(v.GetZ(), kVelocityQuantum)));
   c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
   w.read_back(seat);
+  // Out of the level (a gap in it, or over a wall): back to the spawn point.
+  if (p.pos[1] < kOutOfWorldY) respawn(seat);
 }
 
 void World::set_player(std::size_t seat, const PlayerState& s, bool contacts) {
@@ -256,6 +268,8 @@ void World::set_player(std::size_t seat, const PlayerState& s, bool contacts) {
   c.SetLinearVelocity(Vec3(s.vel[0], s.vel[1], s.vel[2]));
   p.yaw = s.yaw;
   p.pitch = s.pitch;
+  p.fuel = s.fuel;
+  p.boosting = s.boosting;
   if (contacts) {
     c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
     w.read_back(seat);
@@ -289,6 +303,8 @@ void World::respawn(std::size_t seat) {
   PlayerState& p = w.players[seat];
   p.yaw = w.spawn_yaw(seat);
   p.pitch = 0;
+  p.fuel = kBoostFuelSteps;
+  p.boosting = false;
   c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
   w.read_back(seat);
 }
@@ -302,6 +318,8 @@ void World::spawn_at(std::size_t seat, std::size_t spawn) {
   PlayerState& p = w.players[seat];
   p.yaw = static_cast<std::uint16_t>((static_cast<std::int32_t>(sp.yaw) * kYawUnitsPerTurn / 360) & 0xffff);
   p.pitch = 0;
+  p.fuel = kBoostFuelSteps;
+  p.boosting = false;
   c.RefreshContacts(w.bp_filter(), w.layer_filter(), {}, {}, w.temp);
   w.read_back(seat);
 }
