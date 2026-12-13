@@ -283,6 +283,11 @@ GameClient::GameClient(const Level& level, npk::transport::Link& link, const npk
     : level_(level), config_(config), host_(link, server, level, token), level_boxes_(level_boxes(level)),
       server_text_(server.to_string()) {}
 
+GameClient::GameClient(const Level& level, npk::transport::Link& link, const npk::transport::Address& server,
+                       const LobbySeat& seat, const GameClientConfig& config)
+    : level_(level), config_(config), host_(link, server, level, seat), level_boxes_(level_boxes(level)),
+      server_text_(server.to_string()) {}
+
 void GameClient::set_aim(float yaw, float pitch) {
   yaw_ = yaw;
   pitch_ = std::clamp(pitch, -kMaxPitch, kMaxPitch);
@@ -471,25 +476,6 @@ RenderFrame GameClient::frame(float width, float height) const {
   return f;
 }
 
-std::vector<std::size_t> standings(const std::vector<SeatScore>& rows) {
-  std::vector<std::size_t> order;
-  for (std::size_t s = 0; s < rows.size(); ++s)
-    if (rows[s].present) order.push_back(s);
-  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-    if (rows[a].kills != rows[b].kills) return rows[a].kills > rows[b].kills;
-    return rows[a].deaths < rows[b].deaths;
-  });
-  return order;
-}
-
-std::vector<std::size_t> winners(const std::vector<SeatScore>& rows) {
-  auto order = standings(rows);
-  if (order.empty()) return order;
-  const SeatScore& top = rows[order.front()];
-  std::erase_if(order, [&](std::size_t s) { return rows[s].kills != top.kills || rows[s].deaths != top.deaths; });
-  return order;
-}
-
 namespace {
 
 std::string clock_text(double seconds) {
@@ -545,7 +531,8 @@ Hud GameClient::hud() const {
     if (w.empty()) head = "Match over";
     else if (w.size() == 1) head = w[0] == me ? "You win!" : seat_name(w[0]) + " wins";
     else head = "Draw: " + names(w, me);
-    h.centre = head + "\nNext match in " + std::to_string(std::max(0, static_cast<int>(std::ceil(left)))) + " s";
+    const std::string secs = std::to_string(std::max(0, static_cast<int>(std::ceil(left))));
+    h.centre = head + (m.single_match() ? "\nBack to the lobby in " : "\nNext match in ") + secs + " s";
   } else if (m.down()) {
     char buf[96];
     const double secs = static_cast<double>(m.respawn_in()) / kStepsPerSecond;
@@ -571,7 +558,15 @@ Hud GameClient::hud() const {
   return h;
 }
 
+bool GameClient::over() const {
+  const ClientHost& h = host_;
+  using TS = npk::transport::Client::State;
+  const auto ts = h.transport().state();
+  return h.match().single_match() && h.match().phase() == MatchPhase::Ended && (ts == TS::Closed || ts == TS::Failed);
+}
+
 bool GameClient::lost() const {
+  if (over()) return false;
   const ClientHost& h = host_;
   using TS = npk::transport::Client::State;
   const auto ts = h.transport().state();
@@ -596,6 +591,7 @@ std::string GameClient::status() const {
   }
   if (ms == ClientMatch::State::Failed) return "Not let in: the server has a different level";
   if (h.transport().state() == TS::Failed) return "Could not reach " + server_text_;
+  if (over()) return "Match over";
   if (h.transport().state() == TS::Closed) return "Connection to " + server_text_ + " lost";
   if (ms == ClientMatch::State::Playing) {
     const auto rtt = h.transport().rtt();

@@ -169,6 +169,7 @@ void ClientMatch::update(std::span<const std::uint8_t> data) {
     phase_ = m->match->phase;
     phase_end_ = m->match->phase_end;
     score_limit_ = m->match->score_limit;
+    single_ = m->match->single;
     for (const auto& [seat, row] : m->match->rows)
       if (seat < rows_.size()) rows_[seat] = row;
   }

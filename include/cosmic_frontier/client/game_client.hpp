@@ -73,12 +73,6 @@ struct Hud {
   std::vector<std::string> board;
 };
 
-// The seats in the order of the scoreboard: most take-downs first, then
-// fewest times taken down, then by seat. Empty seats are left out.
-std::vector<std::size_t> standings(const std::vector<SeatScore>& rows);
-// The winners: the first in the standings and everyone level with them
-// (as many take-downs and as few times down).
-std::vector<std::size_t> winners(const std::vector<SeatScore>& rows);
 
 // Meshes: interleaved position (3 floats) and normal (3 floats), and
 // triangle indices.
@@ -110,6 +104,9 @@ class GameClient {
  public:
   GameClient(const Level& level, npk::transport::Link& link, const npk::transport::Address& server,
              const Token& token, const GameClientConfig& config = {});
+  // Through the lobby: the seat it gave (its /me answer).
+  GameClient(const Level& level, npk::transport::Link& link, const npk::transport::Address& server,
+             const LobbySeat& seat, const GameClientConfig& config = {});
 
   void update(Micros now, const InputFrame& input);
   // The view for a window of width x height points.
@@ -122,6 +119,10 @@ class GameClient {
   // why not.
   std::string status() const;
   bool lost() const;  // refused, failed, or the connection is gone
+  // A match through the lobby that has ended and let go of the player (the
+  // game server closes the connection after the end screen): back to the
+  // lobby, not an error.
+  bool over() const;
 
   float yaw() const { return yaw_; }
   float pitch() const { return pitch_; }

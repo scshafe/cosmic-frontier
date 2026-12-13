@@ -648,6 +648,32 @@ How they are measured:
    - *Fixed on the way:* a player joining while another was down could be
      given the down player's seat (the seat looked free while its player was
      out of the world).
+   **Lobby, the game's side built** (netplay-kit pinned at `6fb5f63b`, with
+   its HostedMatch):
+   - *A room is one match.* Whoever opens it chooses the people's seats and
+     the options (bots beside them, the score and time limits; public, like
+     the room's name). Everyone takes a seat and says ready; the lobby hands
+     the room to `cf_gameserver` (netplay-kit's game server running our match,
+     `hosted.hpp`), which checks each player's token with netplay-kit's Join.
+     The match begins when every person has arrived (or 20 seconds after the
+     first), plays to the end screen ("Back to the lobby in 12 s"), and the
+     game server reports the scores and the winners to the lobby, where the
+     room shows them as finished. A rematch is a new room.
+   - *Seats:* the lobby's seat is the game's seat; bots sit in seats after
+     the people's. A person who drops keeps their seat and score and may come
+     back with the same token (netplay-kit's decision 0006 policy: the match
+     never pauses). No one coming within a minute is a no-show; everyone gone
+     for 30 seconds, abandoned.
+   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app gives it
+     HTTPS, `cf_bot --lobby` netplay-kit's plain-HTTP client.
+   - *Tested:* `tests/lobby_test.cpp` (netplay-kit's lobby and game server and
+     two GameClients in one process, to the result), `scripts/lobby-e2e`
+     (the real programs over loopback).
+   - *Measured:* behind netplay-kit's game server (`cf_loadtest --hosted`)
+     the bytes on the wire are within 3% of cf_server's own host (its extra
+     acknowledgement packets are mostly absorbed by the traffic).
+   - `cf_server` (one endless match, a shared token, no lobby) stays for
+     trying the game without a lobby and for the load tests.
 6. **Your choices.** Boost (decision 2), the pickup projectile weapon
    (decision 4), the setting's look for a second level (decision 1), team
    deathmatch, characters (decision 6). Move the network mode to netplay-kit.

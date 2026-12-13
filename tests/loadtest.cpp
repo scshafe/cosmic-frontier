@@ -3,11 +3,17 @@
 // measured"). Everything but the step timing is exactly repeatable: the
 // network, the transport and the bots are seeded and run on virtual time.
 //
-//   cf_loadtest --players 8 [--seconds 20] [--check] [--json] [--no-damage]
+//   cf_loadtest --players 8 [--seconds 20] [--check] [--json] [--no-damage] [--hosted]
 //
 // The bots wander and fight (milestone 4). --no-damage measures the worst
 // case for bytes and time: everyone keeps shooting and nobody goes down, so
 // every player is simulated and sent all the time.
+//
+// --hosted runs the match as cf_gameserver does, behind netplay-kit's game
+// server (one room, its seats' tokens, Join), updated every millisecond as
+// its loop is while packets keep arriving: to compare the bytes on the wire
+// with cf_server's own host, which updates the transport only at step times.
+// Server time per step is not measured there.
 //
 // --check exits 1 when a budget is broken: bytes exactly, server time per
 // step at twice its budget (shared machines are noisy).
@@ -16,14 +22,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include <npk/gameserver/game_server.hpp>
+#include <npk/http/client.hpp>
 #include <npk/transport/sim_link.hpp>
 
 #include "check.hpp"
 #include "cosmic_frontier/bot.hpp"
 #include "cosmic_frontier/host.hpp"
+#include "cosmic_frontier/hosted.hpp"
 
 using namespace cosmic_frontier;
 namespace nt = npk::transport;
@@ -50,15 +60,16 @@ constexpr double kWireOverhead = 48;  // IPv6 + UDP headers per datagram
 int main(int argc, char** argv) {
   std::size_t players = 8;
   double seconds = 20;
-  bool check = false, json = false, damage = true;
+  bool check = false, json = false, damage = true, hosted = false;
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--players") && i + 1 < argc) players = static_cast<std::size_t>(std::atoi(argv[++i]));
     else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--check")) check = true;
     else if (!std::strcmp(argv[i], "--json")) json = true;
     else if (!std::strcmp(argv[i], "--no-damage")) damage = false;
+    else if (!std::strcmp(argv[i], "--hosted")) hosted = true;
     else {
-      std::fprintf(stderr, "usage: cf_loadtest --players N [--seconds S] [--check] [--json] [--no-damage]\n");
+      std::fprintf(stderr, "usage: cf_loadtest --players N [--seconds S] [--check] [--json] [--no-damage] [--hosted]\n");
       return 2;
     }
   }
@@ -90,7 +101,59 @@ int main(int argc, char** argv) {
   sc.max_connections = players + 4;
   const auto server_addr = nt::Address::v4(10, 0, 0, 1, 7777);
   auto server_link = net.make_link(server_addr);
-  ServerHost server(*server_link, level, mc, sc);
+  std::optional<ServerHost> host;
+  std::unique_ptr<npk::gameserver::GameServer> game_server;
+  HostedMatch* room = nullptr;  // the game server's one room
+  std::vector<LobbySeat> seats(players);
+  if (!hosted) {
+    host.emplace(*server_link, level, mc, sc);
+  } else {
+    npk::gameserver::GameServerConfig gc;
+    auto make = match_factory(level);
+    gc.match_factory = [&, make](npk::session::MatchIo& io, std::size_t n, const npk::json::Value& o) {
+      auto m = make(io, n, o);
+      room = static_cast<HostedMatch*>(m.get());
+      return m;
+    };
+    gc.control_secret = "load-test-control-secret-0123456789";
+    gc.control_bind = nt::Address::loopback_v4(0);
+    gc.max_seats = kMaxPlayers;
+    gc.transport = sc;
+    std::string err;
+    game_server = npk::gameserver::GameServer::create(*server_link, gc, &err);
+    if (!game_server) {
+      std::fprintf(stderr, "game server: %s\n", err.c_str());
+      return 1;
+    }
+    // The lobby's part: a room with a token per seat.
+    std::string body = "{\"room_id\":\"load\",\"options\":{\"score_limit\":0,\"time_limit\":0},\"seats\":[";
+    for (std::size_t i = 0; i < players; ++i) {
+      char hex[33];
+      std::snprintf(hex, sizeof hex, "%016llx%016llx", 0x5a5a5a5a5a5a5a5aull, static_cast<unsigned long long>(i + 1));
+      body += std::string(i ? "," : "") + "{\"token\":\"" + hex + "\"}";
+      seats[i].room_id = "load";
+      seats[i].token = *parse_seat_token(hex);
+    }
+    body += "]}";
+    npk::http::Client caller;
+    npk::http::OutgoingRequest q;
+    q.method = "POST";
+    q.path = "/rooms";
+    q.body = body;
+    q.headers.emplace_back("Authorization", "Bearer " + gc.control_secret);
+    int status = 0;
+    caller.request(game_server->control_address(), "gameserver", q, 0, [&](const npk::http::Result& r) { status = r.status; });
+    for (int i = 0; i < 100000 && status == 0; ++i) {
+      game_server->update(0);
+      caller.update(0);
+    }
+    if (status != 201 || !room) {
+      std::fprintf(stderr, "the game server did not take the room (%d)\n", status);
+      return 1;
+    }
+    if (!damage) std::fprintf(stderr, "--no-damage is not available with --hosted\n");
+  }
+  auto stats = [&]() -> const ServerMatchStats& { return host ? host->match().stats() : room->match().stats(); };
 
   std::vector<std::unique_ptr<nt::SimLink>> links;
   std::vector<std::unique_ptr<ClientHost>> clients;
@@ -99,7 +162,8 @@ int main(int argc, char** argv) {
     links.push_back(net.make_link(nt::Address::v4(10, 0, 1, static_cast<std::uint8_t>(i + 1), 40000)));
     nt::ClientConfig cc;
     cc.seed = 100 + i;
-    clients.push_back(std::make_unique<ClientHost>(*links.back(), server_addr, level, token, cc));
+    if (hosted) clients.push_back(std::make_unique<ClientHost>(*links.back(), server_addr, level, seats[i], cc));
+    else clients.push_back(std::make_unique<ClientHost>(*links.back(), server_addr, level, token, cc));
     bots.emplace_back(900 + i, level);
   }
 
@@ -110,23 +174,26 @@ int main(int argc, char** argv) {
   std::uint64_t up_bytes0 = 0, up_dgrams0 = 0;
   std::size_t steps0 = 0;
   std::vector<ClientMatchStats> c0(players);
-  server.record_step_times(true);
+  if (host) host->record_step_times(true);
+  std::vector<double> no_times;
+  auto step_times = [&]() -> std::vector<double>& { return host ? host->step_times() : no_times; };
   for (Micros now = 0; now < end; now += 1000) {
     net.advance(1000);
-    server.update(now);
+    if (host) host->update(now);
+    else game_server->update(now);
     for (std::size_t i = 0; i < players; ++i)
       clients[i]->update(now, [&](const PlayerState& self) { return bots[i].think(self, clients[i]->match()); });
     if (now + 1000 >= warmup && now < warmup) {
-      s0 = server.match().stats();
+      s0 = stats();
       down0 = server_link->stats();
       for (auto& l : links) up_bytes0 += l->stats().sent_bytes, up_dgrams0 += l->stats().sent_datagrams;
-      steps0 = server.step_times().size();
+      steps0 = step_times().size();
       for (std::size_t i = 0; i < players; ++i) c0[i] = clients[i]->match().stats();
     }
   }
 
   const double per = 1.0 / (static_cast<double>(players) * seconds);
-  const auto& s1 = server.match().stats();
+  const auto& s1 = stats();
   const auto& down1 = server_link->stats();
   std::uint64_t up_bytes1 = 0, up_dgrams1 = 0;
   for (auto& l : links) up_bytes1 += l->stats().sent_bytes, up_dgrams1 += l->stats().sent_datagrams;
@@ -137,7 +204,7 @@ int main(int argc, char** argv) {
   const double up_udp = static_cast<double>(up_bytes1 - up_bytes0) * per;
   const double up_wire = up_udp + kWireOverhead * static_cast<double>(up_dgrams1 - up_dgrams0) * per;
 
-  std::vector<double> times(server.step_times().begin() + static_cast<long>(steps0), server.step_times().end());
+  std::vector<double> times(step_times().begin() + static_cast<long>(steps0), step_times().end());
   std::sort(times.begin(), times.end());
   const double median = times.empty() ? 0 : times[times.size() / 2];
   const double p99 = times.empty() ? 0 : times[times.size() * 99 / 100];
@@ -167,7 +234,7 @@ int main(int argc, char** argv) {
       const auto& st = clients[i]->match().stats();
       std::fprintf(stderr, "client %zu seat %zu: next_step %u server %llu updates %llu jumps %llu corr %llu undecodable %llu stale %llu\n", i,
                    clients[i]->match().seat(), clients[i]->match().next_step(),
-                   static_cast<unsigned long long>(server.match().world().steps()),
+                   static_cast<unsigned long long>(host ? host->match().world().steps() : room->match().world().steps()),
                    static_cast<unsigned long long>(st.updates), static_cast<unsigned long long>(st.clock_jumps),
                    static_cast<unsigned long long>(st.corrections), static_cast<unsigned long long>(st.updates_undecodable),
                    static_cast<unsigned long long>(st.updates_stale));
@@ -182,8 +249,9 @@ int main(int argc, char** argv) {
         static_cast<double>(corrections) * per, 100 * missing / std::max(1.0, used + missing), shots_min, hits_min,
         kills_min);
   } else {
-    std::printf("cf_loadtest: %zu players%s, %.0f s after %.0f s warm-up; 20 ms delay, 5 ms jitter, 1%% loss\n",
-                players, damage ? "" : " (no damage: everyone stays up)", seconds, warmup / 1e6);
+    std::printf("cf_loadtest: %zu players%s%s, %.0f s after %.0f s warm-up; 20 ms delay, 5 ms jitter, 1%% loss\n",
+                players, damage ? "" : " (no damage: everyone stays up)",
+                hosted ? " behind netplay-kit's game server" : "", seconds, warmup / 1e6);
     std::printf("  server to each player: %7.0f B/s game payload, %7.0f B/s UDP, %7.0f B/s on the wire\n",
                 down_payload, down_udp, down_wire);
     std::printf("  each player to server: %7.0f B/s game payload, %7.0f B/s UDP, %7.0f B/s on the wire\n",

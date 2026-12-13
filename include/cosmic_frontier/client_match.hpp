@@ -111,6 +111,7 @@ class ClientMatch {
   MatchPhase phase() const { return phase_; }
   std::uint32_t phase_end() const { return phase_end_; }
   int score_limit() const { return score_limit_; }
+  bool single_match() const { return single_; }  // through the lobby: one match, then back to it
   const std::vector<SeatScore>& scores() const { return rows_; }
   std::uint32_t server_step() const { return newest_step_ + 1; }
 
@@ -174,6 +175,7 @@ class ClientMatch {
   MatchPhase phase_ = MatchPhase::Waiting;
   std::uint32_t phase_end_ = 0;
   int score_limit_ = 0;
+  bool single_ = false;
   std::vector<SeatScore> rows_;
   std::vector<ShotEvent> shots_;
   std::vector<GameEvent> events_;

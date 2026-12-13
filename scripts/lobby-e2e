@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# End to end through the lobby, over real UDP and HTTP on loopback:
+# netplay-kit's lobby (npk_lobby), cf_gameserver registered with it, and four
+# cf_bot players who open a room (with two of the server's bots, first to
+# one take-down), take seats, say ready, join where the lobby says and play
+# until the match is over. Passes when every bot played, the game server let
+# them go after the end screen, and the lobby shows the room finished with
+# its result.
+#   scripts/lobby-e2e <npk_lobby> <cf_gameserver> <cf_bot>
+set -euo pipefail
+lobby_bin=$1
+server_bin=$2
+bot_bin=$3
+cd "$(dirname "$0")/.."
+dir=$(mktemp -d)
+trap 'kill $lpid $spid 2>/dev/null || true; rm -rf "$dir"' EXIT
+read -r http_port control_port udp_port < <(python3 -I -c '
+import socket
+s = [socket.socket(socket.AF_INET, socket.SOCK_STREAM) for _ in range(2)] + [socket.socket(socket.AF_INET, socket.SOCK_DGRAM)]
+for x in s: x.bind(("127.0.0.1", 0))
+print(*[x.getsockname()[1] for x in s])')
+secret=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+export NPK_CONTROL_SECRET=$secret NPK_MAX_SEATS=64
+NPK_BIND=127.0.0.1 NPK_HTTP_PORT=$http_port "$lobby_bin" >"$dir/lobby.log" 2>&1 &
+lpid=$!
+NPK_UDP_PORT=$udp_port NPK_CONTROL_PORT=$control_port NPK_CONTROL_BIND=127.0.0.1 \
+  NPK_LOBBY=127.0.0.1:$http_port NPK_ADVERTISE_CONTROL=127.0.0.1:$control_port \
+  NPK_ADVERTISE_UDP=127.0.0.1:$udp_port "$server_bin" >"$dir/server.log" 2>&1 &
+spid=$!
+for _ in $(seq 100); do
+  curl -sf --max-time 2 "http://127.0.0.1:$http_port/api/status" | grep -q '"game_servers":1' && break
+  sleep 0.1
+done
+curl -sf --max-time 2 "http://127.0.0.1:$http_port/api/status" | grep -q '"game_servers":1' \
+  || { echo "the game server did not register:"; cat "$dir/lobby.log" "$dir/server.log"; exit 1; }
+"$bot_bin" --lobby "http://127.0.0.1:$http_port" --bots 4 --room-bots 2 --score-limit 1 --seconds 60 | tee "$dir/bots.log"
+grep -q "the match is over" "$dir/bots.log" || { echo "the match did not end"; cat "$dir/server.log"; exit 1; }
+room=$(sed -n 's/^cf_bot: room \([^ ]*\) started.*/\1/p' "$dir/bots.log")
+for _ in $(seq 50); do
+  view=$(curl -sf --max-time 2 "http://127.0.0.1:$http_port/api/rooms/$room")
+  echo "$view" | grep -q '"state":"finished"' && break
+  sleep 0.1
+done
+echo "$view" | grep -q '"state":"finished"' && echo "$view" | grep -q '"outcome":"completed"' \
+  && echo "$view" | grep -q '"winners":\[' || { echo "the room's result: $view"; exit 1; }
+echo "lobby-e2e: ok"

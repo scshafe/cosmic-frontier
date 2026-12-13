@@ -41,6 +41,26 @@ docker run -e CF_MATCH_TOKEN=<token> -p 7777:7777/udp cosmic-frontier-server
 - **Logs:** one line a minute: players, bots, matches ended, bytes per player per second each way,
   time per step, missing inputs, malformed messages, refused joins.
 
+## Through the lobby: cf_gameserver
+
+`cf_gameserver` is netplay-kit's game server running this game's match
+(`include/cosmic_frontier/hosted.hpp`), beside netplay-kit's lobby
+(`npk_lobby`, built here from the pinned commit). It is configured as
+netplay-kit's game server is, from the environment (its
+`include/npk/gameserver/main.hpp`): `NPK_CONTROL_SECRET` (shared with the
+lobby), `NPK_UDP_PORT`, `NPK_CONTROL_PORT`, `NPK_CONTROL_BIND`, `NPK_LOBBY`,
+`NPK_ADVERTISE_CONTROL`, `NPK_ADVERTISE_UDP` (what players are told: the
+node's name and the UDP port), `NPK_MAX_MATCHES`, and `NPK_MAX_SEATS=64` (in
+the lobby too), plus `CF_LEVEL` for the level file. A room's options are
+`{"bots", "score_limit", "time_limit"}` (hosted.hpp); anything else and the
+room is refused.
+
+`scripts/lobby-e2e` runs the three programs on loopback; locally:
+
+```sh
+cf_bot --lobby http://127.0.0.1:8080 --bots 4 --room-bots 2 --score-limit 1
+```
+
 ## Trying it with bots
 
 ```sh

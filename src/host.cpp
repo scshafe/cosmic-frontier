@@ -6,6 +6,8 @@
 #include <chrono>
 #include <cstdlib>
 
+#include <npk/session/messages.hpp>
+
 namespace cosmic_frontier {
 namespace {
 constexpr int kMaxCatchUpSteps = 5;
@@ -34,6 +36,23 @@ std::optional<npk::transport::Address> resolve_host_port(const std::string& host
     if (getnameinfo(r->ai_addr, r->ai_addrlen, text, sizeof text, nullptr, 0, NI_NUMERICHOST) == 0)
       out = npk::transport::Address::parse(text, p16);
   freeaddrinfo(res);
+  return out;
+}
+
+std::optional<std::array<std::uint8_t, 16>> parse_seat_token(std::string_view hex) {
+  if (hex.size() != 32) return std::nullopt;
+  std::array<std::uint8_t, 16> out{};
+  auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (std::size_t i = 0; i < 16; ++i) {
+    const int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return std::nullopt;
+    out[i] = static_cast<std::uint8_t>(hi * 16 + lo);
+  }
   return out;
 }
 
@@ -88,6 +107,11 @@ ClientHost::ClientHost(npk::transport::Link& link, const npk::transport::Address
                        const ClientMatchConfig& match)
     : client_(link, server, transport), match_(level, match), token_(token) {}
 
+ClientHost::ClientHost(npk::transport::Link& link, const npk::transport::Address& server, const Level& level,
+                       const LobbySeat& seat, const npk::transport::ClientConfig& transport,
+                       const ClientMatchConfig& match)
+    : client_(link, server, transport), match_(level, match), token_{}, seat_(seat) {}
+
 void ClientHost::update(Micros now, const ClientMatch::Sampler& sample) {
   if (!connecting_) {
     connecting_ = true;
@@ -98,6 +122,14 @@ void ClientHost::update(Micros now, const ClientMatch::Sampler& sample) {
     client_.update(now);
     if (client_.state() == State::Connected && !said_hello_) {
       said_hello_ = true;
+      if (seat_) {
+        npk::session::msg::Join j;
+        j.room = seat_->room_id;
+        j.token = seat_->token;
+        std::vector<std::uint8_t> join;
+        npk::session::msg::encode_join(j, join);
+        client_.send_reliable(join);
+      }
       client_.send_reliable(match_.hello(token_));
       client_.update(now);
     }
