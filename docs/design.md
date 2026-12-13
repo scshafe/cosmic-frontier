@@ -363,7 +363,7 @@ interfaces, nothing else.
 | Need | From | Notes |
 | --- | --- | --- |
 | Physics: movement against the level, line checks for shots, later moving objects | Jolt Physics, `FetchContent` at a pinned commit (today `v5.7.0`, `cf16769b`) | MIT. `CharacterVirtual` is the player body: walls you slide along, steps, slopes, sticking to the floor going down |
-| UDP connection, handshake, reliable and unreliable channels, round trip and clock sync, simulated lossy network for tests | netplay-kit `transport`, pinned commit (today `6fb5f63b`) | Used as it is |
+| UDP connection, handshake, reliable and unreliable channels, round trip and clock sync, simulated lossy network for tests | netplay-kit `transport`, pinned commit (today `c3ebc2af`) | Used as it is |
 | Lobby, rooms, join tokens, game-server registration, results, home page, Docker images, deploy | netplay-kit, after the change asked for in decision 7 | Until then, the server is started with one match and players connect by address |
 | Renderer | ours | First version: flat-shaded boxes and capsules, one shader, one draw per kind of shape, no textures, no shadows. A few hundred lines |
 | Level format | ours | First version (`include/cosmic_frontier/level.hpp`): a text file listing boxes (centre and size in whole centimetres, rotation in whole degrees, colour, solid or not) and spawn points. Integers only, so every platform reads the same world. A box may be tilted, which is how ramps are made. The same file makes Jolt's static bodies and the renderer's boxes. A level editor waits until levels outgrow hand editing |
@@ -664,12 +664,21 @@ How they are measured:
      back with the same token (netplay-kit's decision 0006 policy: the match
      never pauses). No one coming within a minute is a no-show; everyone gone
      for 30 seconds, abandoned.
-   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app will give
-     it HTTPS, `cf_bot --lobby` gives it netplay-kit's plain-HTTP client. The
-     lobby's parts build on Linux only for now: netplay-kit's JSON does not
-     build at the app's floor (macOS 14), asked for in
-     `docs/requests/0002-netplay-kit-json-on-older-macos.md`; the app's lobby
-     screens wait for it.
+   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app gives it
+     HTTPS, `cf_bot --lobby` gives it netplay-kit's plain-HTTP client.
+     netplay-kit's JSON did not build at the app's floor (macOS 14); asked in
+     request 0002, fixed in netplay-kit #33 and pinned.
+   - *The app's lobby* (`app/macos/lobby_window.mm`): the app opens on the
+     lobby window: the lobby's address (remembered) and your name, the room
+     list (Room, Players "1 of 4", Match "2 bots, first to 15, 10 min",
+     Open/Full/Playing), New Room (name, people, bots, take-downs to win,
+     minutes; checked before it is sent) and Join. In a room: its seats, who
+     is ready, the Ready box and Leave Room. When everyone is ready the game
+     window opens on the match; after its end screen, or if the connection
+     goes, the lobby window comes back. File > Connect to a Server Directly
+     (Cmd-D) keeps the old address-and-token way, for `cf_server`. What the
+     window shows and checks is shared C++ (`lobby_view.hpp`), tested on
+     Linux (`tests/lobby_view_test.cpp`).
    - *Tested:* `tests/lobby_test.cpp` (netplay-kit's lobby and game server and
      two GameClients in one process, to the result), `scripts/lobby-e2e`
      (the real programs over loopback).

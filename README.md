@@ -36,11 +36,17 @@ Built by CMake on macOS as `build/CosmicFrontier.app` (macOS 14 or later):
 open build/CosmicFrontier.app
 ```
 
-It asks for the server (`host:7777`) and the match token, and remembers both.
-Click in the window to aim with the mouse, Esc to let go of it; WASD or the
-arrow keys move, Space jumps, the left mouse button fires, Tab shows the
-scoreboard, Cmd-Q quits. Setting `CF_SERVER` and
-`CF_MATCH_TOKEN` skips the question (run the executable inside the bundle).
+It opens on the lobby: type the lobby's address
+(`cosmic-frontier.<tailnet>.ts.net`) and your name, then open a room (New
+Room: seats for people, bots, take-downs to win, minutes) or pick one and
+Join. Tick Ready; when everyone has, the match starts in the game window,
+and after it the lobby comes back. Click in the game window to aim with the
+mouse, Esc to let go of it; WASD or the arrow keys move, Space jumps, the
+left mouse button fires, Tab shows the scoreboard, Cmd-Q quits.
+
+File > Connect to a Server Directly (Cmd-D) asks instead for a `cf_server`'s
+address (`host:7777`) and match token; setting `CF_SERVER` and
+`CF_MATCH_TOKEN` goes straight there (run the executable inside the bundle).
 
 ## License
 

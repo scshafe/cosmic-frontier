@@ -4,16 +4,14 @@
 #   npk_transport  the connection: everything that plays (server, bots, app)
 #   npk_client     the session messages (the game server's Join): what a
 #                  player's computer needs to join through the lobby
-#   npk_json       its JSON: not in the macOS app, whose floor (macOS 14) is
-#                  below what netplay-kit's json.cpp needs (std::from_chars
-#                  for doubles: macOS 26); see docs/requests/0002
+#   npk_json       its JSON: the lobby client (the app, cf_bot) and the rest
 #   npk_hosting    the rest: the game server, the lobby, its home page, HTTP;
 #                  for cf_gameserver, npk_lobby, cf_bot and the tests
 # Bump the commit and the archive hash together, in a PR of their own.
 include(FetchContent)
 
-set(CF_NPK_COMMIT 6fb5f63b664e16bfdc6fb47a0a75fd32fdcc5228)  # main, 2026-12-12 (Merge #31: HostedMatch)
-set(CF_NPK_SHA256 19a5485ff87863a435085120912fb61a9729a8be29e601e0d0e1adde1e2efb3f)
+set(CF_NPK_COMMIT c3ebc2afc776bac2819e5a325eb542e520eeb562)  # main, 2026-12-13 (Merge #33: JSON below macOS 26)
+set(CF_NPK_SHA256 afd93fba50516098c286393703c98158ab2c49cbcd0c807d5fd8c3102ee18a7a)
 
 FetchContent_Declare(
   netplay_kit
