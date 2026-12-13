@@ -1,6 +1,10 @@
 # Request 0002 to netplay-kit: its JSON code builds for macOS below 26
 
-Status: draft, for the owner session to take to netplay-kit's agent. Written
+Status: **done**, netplay-kit #33 (merge `c3ebc2afc776`, 2026-12-13; its
+issue #32 closed): doubles are read with a C-locale `strtod`, and its CI
+builds at a low macOS target. Pinned here since. Built as asked.
+
+Was: a draft, for the owner session to take to netplay-kit's agent. Written
 against netplay-kit `6fb5f63b664e16bfdc6fb47a0a75fd32fdcc5228` (its `main` on
 2026-12-12), the commit this repository pins.
 
