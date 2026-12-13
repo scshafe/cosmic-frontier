@@ -3,9 +3,13 @@
 // is not AppKit or Metal lives in cosmic_frontier::client and is tested on
 // Linux.
 //
-// Starting: a dialog asks for the server (host:port) and the match token,
-// remembered for next time. CF_SERVER and CF_MATCH_TOKEN, when both are set,
-// skip the dialog. Click in the window to aim with the mouse; Esc gives the
+// Starting: the lobby window (lobby_window.h) asks for the lobby's address
+// and the player's name, lists the rooms, opens or joins one; when the room's
+// match starts the game window opens on the game server the lobby named, and
+// after the match the lobby window comes back. File > Connect to a Server
+// Directly (Cmd-D) asks instead for a server (host:port) and its match token,
+// for cf_server; CF_SERVER and CF_MATCH_TOKEN, when both are set, go straight
+// there. Click in the game window to aim with the mouse; Esc gives the
 // mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps, the left
 // mouse button fires (once the mouse is aiming).
 //
@@ -32,6 +36,7 @@
 
 #include "cosmic_frontier/client/game_client.hpp"
 #import "audio.h"
+#import "lobby_window.h"
 #import "metal_renderer.h"
 
 namespace cf = cosmic_frontier;
@@ -170,6 +175,8 @@ std::string level_path() {
   std::unique_ptr<cfc::GameClient> _game;
   std::string _title;
   CFAudio* _audio;
+  CFLobbyController* _lobby;
+  BOOL _throughLobby;  // the match in the game window came from the lobby
   NSTextField* _feedLabel;
   NSTextField* _centreLabel;
   NSTextField* _cornerLabel;
@@ -203,6 +210,14 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
   NSMenu* appMenu = [[NSMenu alloc] init];
   [appMenu addItemWithTitle:@"Quit Cosmic Frontier" action:@selector(terminate:) keyEquivalent:@"q"];
   appItem.submenu = appMenu;
+  NSMenuItem* fileItem = [[NSMenuItem alloc] init];
+  [bar addItem:fileItem];
+  NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+  NSMenuItem* direct = [fileMenu addItemWithTitle:@"Connect to a Server Directly..."
+                                           action:@selector(connectDirectly:)
+                                    keyEquivalent:@"d"];
+  direct.target = self;
+  fileItem.submenu = fileMenu;
   NSApp.mainMenu = bar;
 }
 
@@ -251,25 +266,35 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
     return;
   }
   _level = std::make_unique<cf::Level>(std::get<cf::Level>(loaded));
-
-  // Where to connect.
-  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
-  NSString* server = [defaults stringForKey:@"server"];
-  NSString* token = [defaults stringForKey:@"token"];
+  if (![self buildGameWindow]) return;
+  __weak CFAppDelegate* weakSelf = self;
+  _lobby = [[CFLobbyController alloc] initWithPlay:[weakSelf](const cf::PlayInfo& where) {
+    [weakSelf playFromLobby:where];
+  }];
   const char* envServer = std::getenv("CF_SERVER");
   const char* envToken = std::getenv("CF_MATCH_TOKEN");
-  BOOL ask = YES;
   if (envServer && envToken) {
-    server = [NSString stringWithUTF8String:envServer];
-    token = [NSString stringWithUTF8String:envToken];
-    ask = NO;
+    [self connectTo:[NSString stringWithUTF8String:envServer] token:[NSString stringWithUTF8String:envToken] ask:NO];
+    return;
   }
+  [_lobby show];
+  [NSApp activate];
+}
+
+// File > Connect to a Server Directly: cf_server, by address and match token.
+- (void)connectDirectly:(id)sender {
+  if (_game) return;
+  NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+  [self connectTo:[defaults stringForKey:@"server"] token:[defaults stringForKey:@"token"] ask:YES];
+}
+
+- (void)connectTo:(NSString*)server token:(NSString*)token ask:(BOOL)ask {
   std::optional<nt::Address> address;
   std::optional<cf::Token> parsedToken;
   NSString* note = nil;
   for (;;) {
     if (ask && ![self askServer:&server token:&token note:note]) {
-      [NSApp terminate:nil];
+      [_lobby show];
       return;
     }
     ask = YES;
@@ -279,18 +304,59 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
     else if (!parsedToken) note = @"The match token is 32 hex digits, or 43 letters, digits, - and _ (as the server was given it).";
     else break;
   }
-  std::string error;
-  _socket = nt::UdpSocket::bind(address->is_v4() ? nt::Address::any_v4(0) : nt::Address::any_v6(0), &error);
-  if (!_socket) {
-    [self failWith:[NSString stringWithFormat:@"Could not open a network socket: %s", error.c_str()]];
+  if (![self openSocketFor:*address]) return;
+  _throughLobby = NO;
+  _game = std::make_unique<cfc::GameClient>(*_level, *_socket, *address, *parsedToken);
+  [self showGame];
+}
+
+// The lobby's room started: play on the game server it named, in its seat.
+- (void)playFromLobby:(const cf::PlayInfo&)where {
+  const auto address = cf::resolve_host_port(where.udp);
+  if (!address) {
+    [_lobby backFromMatch:[NSString stringWithFormat:@"The game server's address (%s) was not found.", where.udp.c_str()]];
     return;
   }
-  _game = std::make_unique<cfc::GameClient>(*_level, *_socket, *address, *parsedToken);
+  if (![self openSocketFor:*address]) return;
+  _throughLobby = YES;
+  _game = std::make_unique<cfc::GameClient>(*_level, *_socket, *address, where.seat);
+  [self showGame];
+}
 
+- (BOOL)openSocketFor:(const nt::Address&)address {
+  std::string error;
+  _socket = nt::UdpSocket::bind(address.is_v4() ? nt::Address::any_v4(0) : nt::Address::any_v6(0), &error);
+  if (!_socket) {
+    [self failWith:[NSString stringWithFormat:@"Could not open a network socket: %s", error.c_str()]];
+    return NO;
+  }
+  return YES;
+}
+
+- (void)showGame {
+  _title.clear();
+  _feedText = _centreText = _cornerText = _boardText = "\x01";  // the labels refresh on the first frame
+  [_window makeKeyAndOrderFront:nil];
+  [_window makeFirstResponder:_view];
+  [NSApp activate];
+}
+
+// The match is over, or left, or the game window closed: back to the lobby.
+- (void)endGame:(NSString*)note {
+  [_view releaseMouse];
+  [_view clearKeys];
+  _game.reset();
+  _socket.reset();
+  [_window orderOut:nil];
+  [_lobby backFromMatch:note];
+}
+
+// The game window, built once at launch and shown for each match.
+- (BOOL)buildGameWindow {
   id<MTLDevice> device = MTLCreateSystemDefaultDevice();
   if (!device) {
     [self failWith:@"This Mac has no Metal device."];
-    return;
+    return NO;
   }
   _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 720)
                                         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -310,7 +376,7 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
                                                 error:&metalError];
   if (!_renderer) {
     [self failWith:[NSString stringWithFormat:@"The renderer could not start: %@", metalError.localizedDescription]];
-    return;
+    return NO;
   }
   _queue = [device newCommandQueue];
   _view.delegate = self;
@@ -338,15 +404,22 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
     [_boardLabel.topAnchor constraintEqualToAnchor:_centreLabel.bottomAnchor constant:16],
   ]];
   _audio = [[CFAudio alloc] init];
+  _window.releasedWhenClosed = NO;
   [_window center];
-  [_window makeKeyAndOrderFront:nil];
-  [_window makeFirstResponder:_view];
-  [NSApp activate];
+  return YES;
 }
 
 - (void)drawInMTKView:(MTKView*)view {
   if (!_game) return;
   _game->update(nt::steady_now_us(), [_view takeInput]);
+  if (_throughLobby && _game->over()) {
+    [self endGame:nil];
+    return;
+  }
+  if (_throughLobby && _game->lost()) {
+    [self endGame:[NSString stringWithFormat:@"The match was left: %s", _game->status().c_str()]];
+    return;
+  }
 
   std::string title = "Cosmic Frontier - " + _game->status();
   if (!_view.captured && !_game->lost()) title += " - click to aim, Esc to let go";
@@ -399,8 +472,13 @@ static NSTextField* hud_label(NSFont* font, NSTextAlignment alignment) {
   [_view clearKeys];
 }
 
+- (void)windowWillClose:(NSNotification*)notification {
+  if (notification.object == _window && _game) [self endGame:nil];
+}
+
+// The lobby window quits when closed; the game window goes back to it.
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
-  return YES;
+  return NO;
 }
 
 @end
