@@ -648,6 +648,36 @@ How they are measured:
    - *Fixed on the way:* a player joining while another was down could be
      given the down player's seat (the seat looked free while its player was
      out of the world).
+   **Lobby, the game's side built** (netplay-kit pinned at `6fb5f63b`, with
+   its HostedMatch):
+   - *A room is one match.* Whoever opens it chooses the people's seats and
+     the options (bots beside them, the score and time limits; public, like
+     the room's name). Everyone takes a seat and says ready; the lobby hands
+     the room to `cf_gameserver` (netplay-kit's game server running our match,
+     `hosted.hpp`), which checks each player's token with netplay-kit's Join.
+     The match begins when every person has arrived (or 20 seconds after the
+     first), plays to the end screen ("Back to the lobby in 12 s"), and the
+     game server reports the scores and the winners to the lobby, where the
+     room shows them as finished. A rematch is a new room.
+   - *Seats:* the lobby's seat is the game's seat; bots sit in seats after
+     the people's. A person who drops keeps their seat and score and may come
+     back with the same token (netplay-kit's decision 0006 policy: the match
+     never pauses). No one coming within a minute is a no-show; everyone gone
+     for 30 seconds, abandoned.
+   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app will give
+     it HTTPS, `cf_bot --lobby` gives it netplay-kit's plain-HTTP client. The
+     lobby's parts build on Linux only for now: netplay-kit's JSON does not
+     build at the app's floor (macOS 14), asked for in
+     `docs/requests/0002-netplay-kit-json-on-older-macos.md`; the app's lobby
+     screens wait for it.
+   - *Tested:* `tests/lobby_test.cpp` (netplay-kit's lobby and game server and
+     two GameClients in one process, to the result), `scripts/lobby-e2e`
+     (the real programs over loopback).
+   - *Measured:* behind netplay-kit's game server (`cf_loadtest --hosted`)
+     the bytes on the wire are within 3% of cf_server's own host (its extra
+     acknowledgement packets are mostly absorbed by the traffic).
+   - `cf_server` (one endless match, a shared token, no lobby) stays for
+     trying the game without a lobby and for the load tests.
 6. **Your choices.** Boost (decision 2), the pickup projectile weapon
    (decision 4), the setting's look for a second level (decision 1), team
    deathmatch, characters (decision 6). Move the network mode to netplay-kit.
@@ -662,10 +692,10 @@ How they are measured:
   "What the host has": host.conf, `tag:cosmic-frontier` with UDP 7777, the
   keys, the runner labelled `cosmic-frontier-prod`), and two Macs to try it
   on.
-- At milestone 5: netplay-kit's change to host a non-rollback match, taken to
-  that project's agent: drafted in `docs/requests/0001-netplay-kit-hosted-matches.md`
-  (a hosted-match interface in its game server, up to 64 seats, the loop
-  waking when a match needs it).
+- At milestone 5: netplay-kit's change to host a non-rollback match (request
+  0001, done in netplay-kit #31), and its JSON building for macOS below 26
+  (`docs/requests/0002-netplay-kit-json-on-older-macos.md`), taken to that
+  project's agent.
 - Not blocking, found at milestone 2: netplay-kit's transport sends an
   acknowledgement-only packet each time it is updated after receiving
   anything, so a server that receives 60 input packets a second from a player

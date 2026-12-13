@@ -36,6 +36,15 @@
 // cf_bot (bot.hpp), seeing everyone where they are now. A person who joins
 // takes a bot's seat when the match is full; the bots leave when the last
 // person does.
+//
+// Through the lobby (`single_match`, cf_gameserver): the lobby gives each
+// person a seat (the first `reserved` seats), and netplay-kit's game server
+// checks their token and calls assign(); the bots, if any, sit in the rest
+// from the start. One match: it begins when every person has arrived (or
+// `start_wait_steps` after the first did), plays to the end screen, and then
+// the match is finished(). A person who drops keeps their seat and score and
+// may come back. No one arriving is a no-show; everyone gone for
+// `abandon_steps` after someone came, abandoned.
 
 #include <array>
 #include <deque>
@@ -69,7 +78,16 @@ struct ServerMatchConfig {
   std::uint32_t end_steps = 15 * kStepsPerSecond;           // the end screen
   std::size_t fill = 0;                                     // bots fill the match up to this many players
   std::uint64_t bot_seed = 1;
+  // Through the lobby:
+  std::size_t reserved = 0;          // seats given only by assign(), never to bots
+  bool single_match = false;
+  std::uint32_t start_wait_steps = 20 * kStepsPerSecond;
+  std::uint32_t no_show_steps = 60 * kStepsPerSecond;
+  std::uint32_t abandon_steps = 30 * kStepsPerSecond;
 };
+
+// How a single match ended.
+enum class MatchEnd : std::uint8_t { None, Completed, Abandoned, NoShow };
 
 struct ServerMatchStats {
   std::uint64_t updates_sent = 0;
@@ -105,6 +123,9 @@ class ServerMatch {
   ~ServerMatch();
 
   void on_message(ConnId conn, bool reliable, std::span<const std::uint8_t> data);
+  // The connection proved it holds `seat` (the lobby's token, checked by the
+  // game server): its Hello takes that seat, whatever token it carries.
+  void assign(ConnId conn, std::size_t seat);
   void on_disconnect(ConnId conn);
 
   // One simulation step, then updates if one is due.
@@ -122,6 +143,12 @@ class ServerMatch {
   MatchPhase phase() const { return phase_; }
   std::uint32_t phase_end() const { return phase_end_; }
   const SeatScore& score(std::size_t seat) const { return rows_.at(seat); }
+  const std::vector<SeatScore>& scores() const { return rows_; }
+  // A single match that is over (the end screen shown, or no one came, or
+  // everyone left): the host may let go.
+  bool finished() const { return end_ != MatchEnd::None; }
+  MatchEnd end() const { return end_; }
+  bool seat_ever_joined(std::size_t seat) const { return joined_.at(seat); }
   const ServerMatchStats& stats() const { return stats_; }
 
  private:
@@ -180,6 +207,10 @@ class ServerMatch {
   // version_ starts at 1 so a newcomer is always told the phase and limits.
   std::uint32_t version_ = 1;
   std::vector<std::uint32_t> row_version_;
+  std::vector<std::pair<ConnId, std::size_t>> assigned_;  // connections given a seat, before their Hello
+  std::vector<bool> joined_;                              // per seat: a person has sat there
+  MatchEnd end_ = MatchEnd::None;
+  std::optional<std::uint32_t> first_join_, nobody_since_;
   std::vector<Outgoing> outgoing_;
   std::vector<ConnId> disconnects_;
   std::vector<std::uint32_t> strikes_conn_, strikes_count_;  // malformed counts for unseated connections

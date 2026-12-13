@@ -53,6 +53,7 @@ ServerMatch::ServerMatch(const Level& level, const ServerMatchConfig& config)
   brains_.resize(config.seats);
   rows_.assign(config.seats, SeatScore{});
   row_version_.assign(config.seats, 0);
+  joined_.assign(config.seats, false);
   for (auto& p : past_) {
     p.feet.resize(config.seats);
     p.present.resize(config.seats);
@@ -107,7 +108,9 @@ void ServerMatch::bump_phase() { ++version_; }
 // out of it until the next match.
 void ServerMatch::seat_player(std::size_t seat) {
   const auto next = static_cast<std::uint32_t>(world_.steps());
-  rows_[seat] = SeatScore{true, occupant_[seat] == Occupant::Bot, 0, 0};
+  // Through the lobby, a person coming back keeps their score.
+  const bool returning = config_.single_match && occupant_[seat] == Occupant::Human && rows_[seat].present;
+  if (!returning) rows_[seat] = SeatScore{true, occupant_[seat] == Occupant::Bot, 0, 0};
   bump_row(seat);
   if (phase_ == MatchPhase::Ended) {
     world_.set_active(seat, false);
@@ -121,12 +124,20 @@ void ServerMatch::seat_player(std::size_t seat) {
 }
 
 void ServerMatch::free_seat(std::size_t seat) {
+  const bool keep_row = config_.single_match && occupant_[seat] == Occupant::Human;  // the seat is held
   occupant_[seat] = Occupant::Empty;
   brains_[seat].reset();
   world_.set_active(seat, false);
   health_[seat] = 0;
+  if (keep_row) return;
   rows_[seat] = SeatScore{};
   bump_row(seat);
+}
+
+void ServerMatch::assign(ConnId conn, std::size_t seat) {
+  if (seat >= config_.seats) return;
+  std::erase_if(assigned_, [&](const auto& a) { return a.first == conn || a.second == seat; });
+  if (assigned_.size() < 256) assigned_.emplace_back(conn, seat);
 }
 
 void ServerMatch::add_bot(std::size_t seat) {
@@ -141,15 +152,18 @@ void ServerMatch::remove_bot(std::size_t seat) { free_seat(seat); }
 // Bots fill the match up to `fill` players while someone plays.
 void ServerMatch::manage_bots() {
   const std::size_t humans = clients_.size();
+  const std::size_t room = config_.seats - std::min(config_.seats, config_.reserved);  // seats bots may use
   const std::size_t want =
-      humans == 0 ? 0 : std::min(config_.seats, std::max(config_.fill, humans)) - humans;
+      config_.single_match ? std::min(room, config_.fill)
+      : humans == 0        ? 0
+                           : std::min(room, std::min(config_.seats, std::max(config_.fill, humans)) - humans);
   std::size_t have = bots();
   for (std::size_t s = config_.seats; s-- > 0 && have > want;)
     if (occupant_[s] == Occupant::Bot) {
       remove_bot(s);
       --have;
     }
-  for (std::size_t s = 0; s < config_.seats && have < want; ++s)
+  for (std::size_t s = config_.reserved; s < config_.seats && have < want; ++s)
     if (occupant_[s] == Occupant::Empty) {
       add_bot(s);
       ++have;
@@ -189,6 +203,39 @@ void ServerMatch::wait_for_players() {
 }
 
 void ServerMatch::update_phase(std::uint32_t next) {
+  if (config_.single_match) {
+    if (end_ != MatchEnd::None) return;
+    const std::size_t people = clients_.size();
+    // Everyone gone, for a while, after someone came: abandoned.
+    if (first_join_ && people == 0) {
+      if (!nobody_since_) nobody_since_ = next;
+      if (next - *nobody_since_ >= config_.abandon_steps) {
+        end_ = MatchEnd::Abandoned;
+        return;
+      }
+    } else {
+      nobody_since_.reset();
+    }
+    switch (phase_) {
+      case MatchPhase::Waiting: {
+        const auto reserved_end = joined_.begin() + static_cast<std::ptrdiff_t>(std::min(config_.reserved, joined_.size()));
+        const auto arrived = static_cast<std::size_t>(std::count(joined_.begin(), reserved_end, true));
+        if (!first_join_) {
+          if (next >= config_.no_show_steps) end_ = MatchEnd::NoShow;
+        } else if (arrived >= config_.reserved || next - *first_join_ >= config_.start_wait_steps) {
+          begin_match(next);
+        }
+        break;
+      }
+      case MatchPhase::Playing:
+        if (phase_end_ != 0 && static_cast<std::int32_t>(next - phase_end_) >= 0) end_match(next);
+        break;
+      case MatchPhase::Ended:
+        if (static_cast<std::int32_t>(next - phase_end_) >= 0) end_ = MatchEnd::Completed;
+        break;
+    }
+    return;
+  }
   const bool enough = seated() >= 2;
   switch (phase_) {
     case MatchPhase::Waiting:
@@ -253,19 +300,31 @@ void ServerMatch::hello(ConnId conn, std::span<const std::uint8_t> data) {
     outgoing_.push_back({conn, true, encode_refused(why)});
   };
   if (h->version != kProtocolVersion) return refuse(RefuseReason::Version);
-  if (!same_token(h->token, config_.token)) return refuse(RefuseReason::Token);
-  // A free seat; when there is none, the last bot's (a bot gives way to a person).
-  std::size_t seat = 0;
-  while (seat < config_.seats && occupant_[seat] != Occupant::Empty) ++seat;
-  if (seat == config_.seats) {
-    for (std::size_t s = config_.seats; s-- > 0;)
-      if (occupant_[s] == Occupant::Bot) {
-        remove_bot(s);
-        seat = s;
-        break;
-      }
+  std::size_t seat = config_.seats;
+  const auto given = std::find_if(assigned_.begin(), assigned_.end(), [&](const auto& a) { return a.first == conn; });
+  if (given != assigned_.end()) {
+    // The lobby's seat, its token already checked.
+    seat = given->second;
+    assigned_.erase(given);
+    if (occupant_[seat] == Occupant::Bot) remove_bot(seat);
+    if (occupant_[seat] != Occupant::Empty) return refuse(RefuseReason::Full);
+  } else {
+    // Through the lobby, a seat comes only from the lobby (assign()): no shared token.
+    if (config_.single_match || config_.reserved >= config_.seats || !same_token(h->token, config_.token))
+      return refuse(RefuseReason::Token);
+    // A free seat; when there is none, the last bot's (a bot gives way to a person).
+    seat = config_.reserved;
+    while (seat < config_.seats && occupant_[seat] != Occupant::Empty) ++seat;
+    if (seat == config_.seats) {
+      for (std::size_t s = config_.seats; s-- > config_.reserved;)
+        if (occupant_[s] == Occupant::Bot) {
+          remove_bot(s);
+          seat = s;
+          break;
+        }
+    }
+    if (seat == config_.seats) return refuse(RefuseReason::Full);
   }
-  if (seat == config_.seats) return refuse(RefuseReason::Full);
 
   auto c = std::make_unique<Client>();
   c->conn = conn;
@@ -273,6 +332,8 @@ void ServerMatch::hello(ConnId conn, std::span<const std::uint8_t> data) {
   c->pending.resize(config_.input_window);
   occupant_[seat] = Occupant::Human;
   seat_player(seat);
+  joined_[seat] = true;
+  if (!first_join_) first_join_ = static_cast<std::uint32_t>(world_.steps());
   Welcome w;
   w.seat = static_cast<std::uint8_t>(seat);
   w.seats = static_cast<std::uint8_t>(config_.seats);
@@ -312,6 +373,7 @@ void ServerMatch::inputs(Client& c, std::span<const std::uint8_t> data) {
 }
 
 void ServerMatch::on_disconnect(ConnId conn) {
+  std::erase_if(assigned_, [&](const auto& a) { return a.first == conn; });
   auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto& c) { return c->conn == conn; });
   if (it == clients_.end()) return;
   const std::size_t seat = (*it)->seat;
@@ -514,6 +576,7 @@ void ServerMatch::send_updates() {
       info.phase = phase_;
       info.phase_end = phase_end_;
       info.score_limit = config_.score_limit;
+      info.single = config_.single_match;
       for (std::size_t s = 0; s < config_.seats; ++s)
         if (row_version_[s] > known) info.rows.emplace_back(static_cast<std::uint8_t>(s), rows_[s]);
       m.match = std::move(info);

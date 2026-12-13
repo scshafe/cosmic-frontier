@@ -35,7 +35,7 @@
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 4;
+inline constexpr std::uint16_t kProtocolVersion = 5;
 inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
@@ -119,12 +119,20 @@ struct SeatScore {
   friend bool operator==(const SeatScore&, const SeatScore&) = default;
 };
 
+// The seats in the order of the scoreboard: most take-downs first, then
+// fewest times taken down, then by seat. Empty seats are left out.
+std::vector<std::size_t> standings(const std::vector<SeatScore>& rows);
+// The winners: the first in the standings and everyone level with them
+// (as many take-downs and as few times down).
+std::vector<std::size_t> winners(const std::vector<SeatScore>& rows);
+
 // The match's state, and the rows that changed since what the client
 // confirmed: rows carry their whole new value, so a repeat does no harm.
 struct MatchInfo {
   MatchPhase phase = MatchPhase::Waiting;
   std::uint32_t phase_end = 0;   // Playing: the step the time runs out; Ended: the next match begins
   std::uint8_t score_limit = 0;  // 0: none
+  bool single = false;           // one match through the lobby: after the end screen, back to the lobby
   std::vector<std::pair<std::uint8_t, SeatScore>> rows;  // (seat, row)
 
   friend bool operator==(const MatchInfo&, const MatchInfo&) = default;

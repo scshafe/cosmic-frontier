@@ -5,6 +5,7 @@
 // decodes (some lost), and must end up agreeing with the server.
 #include <cmath>
 #include <map>
+#include <optional>
 
 #include "check.hpp"
 #include "cosmic_frontier/combat.hpp"
@@ -67,10 +68,12 @@ class Table {
     return c;
   }
 
-  // True when seated.
-  bool join(ConnId conn) {
+  // True when seated. With `seat`, the lobby's way: the seat is assigned
+  // first and the Hello's token does not matter.
+  bool join(ConnId conn, std::optional<std::size_t> seat = std::nullopt) {
+    if (seat) server_.assign(conn, *seat);
     Hello h;
-    h.token = test_token();
+    if (!seat) h.token = test_token();
     server_.on_message(conn, true, encode(h));
     for (auto& o : server_.take_outgoing()) {
       if (o.conn != conn) continue;
@@ -323,6 +326,74 @@ int main() {
     CHECK(kills == deaths);
     CHECK(kills == t.server().stats().kills);
     CHECK(t.agrees());
+  }
+
+  {  // Through the lobby: seats given, one match, a returning person keeps
+     // their score, and the match finishes after the end screen.
+    ServerMatchConfig c;
+    c.seats = 4;
+    c.fill = 4;
+    c.reserved = 2;
+    c.single_match = true;
+    c.score_limit = 2;
+    c.end_steps = 60;
+    Table t(arena, c);
+    t.idle(2);
+    CHECK(t.server().bots() == 2 && t.server().is_bot(2) && t.server().is_bot(3));  // beside the people's seats
+    CHECK(!t.join(9));                                                               // no seat given: refused
+    CHECK(t.join(1, 1) && t.conn(1).seat == 1);                                      // the lobby's seat
+    t.idle(2);
+    CHECK(t.server().phase() == MatchPhase::Waiting);  // seat 0 has not come yet
+    CHECK(t.join(2, 0) && t.conn(2).seat == 0);
+    t.idle(2);
+    CHECK(t.server().phase() == MatchPhase::Playing);
+    CHECK(t.conn(1).score_limit == 2);
+    shoot_until(t, 1, 600);  // seat 0 takes seat 1 down
+    CHECK(t.server().score(0).kills == 1);
+    t.leave(2);  // seat 0 drops...
+    t.idle(30);
+    CHECK(t.server().phase() == MatchPhase::Playing);  // play goes on
+    CHECK(t.server().score(0).present && t.server().score(0).kills == 1);
+    CHECK(t.join(3, 0));  // ...and comes back with its score
+    t.idle(2);
+    CHECK(t.server().score(0).kills == 1);
+    while (t.server().phase() == MatchPhase::Playing && t.steps() < 20000) t.idle(1);
+    CHECK(t.server().phase() == MatchPhase::Ended);
+    CHECK(!t.server().finished());
+    t.idle(61);
+    CHECK(t.server().finished() && t.server().end() == MatchEnd::Completed);
+    CHECK(t.server().seat_ever_joined(0) && t.server().seat_ever_joined(1));
+  }
+
+  {  // Through the lobby: a late person is not waited for forever.
+    ServerMatchConfig c;
+    c.seats = 2;
+    c.reserved = 2;
+    c.single_match = true;
+    c.start_wait_steps = 100;
+    Table t(arena, c);
+    CHECK(t.join(1, 0));
+    t.idle(90);
+    CHECK(t.server().phase() == MatchPhase::Waiting);
+    t.idle(20);
+    CHECK(t.server().phase() == MatchPhase::Playing);
+    CHECK(!t.server().seat_ever_joined(1));
+    // Everyone gone: abandoned, after a while.
+    t.leave(1);
+    t.idle(static_cast<int>(c.abandon_steps) - 10);
+    CHECK(!t.server().finished());
+    t.idle(20);
+    CHECK(t.server().finished() && t.server().end() == MatchEnd::Abandoned);
+  }
+
+  {  // Through the lobby: no one comes.
+    ServerMatchConfig c;
+    c.seats = 2;
+    c.reserved = 2;
+    c.single_match = true;
+    Table t(arena, c);
+    t.idle(static_cast<int>(c.no_show_steps) + 2);
+    CHECK(t.server().finished() && t.server().end() == MatchEnd::NoShow);
   }
 
   return finish("match");

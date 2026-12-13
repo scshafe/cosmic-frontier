@@ -6,10 +6,12 @@
 // and over netplay-kit's simulated network (tests and cf_loadtest). Time is
 // always passed in.
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <npk/transport/client.hpp>
@@ -24,6 +26,15 @@ namespace cosmic_frontier {
 // "host:port", "[v6]:port" or "name:port" to an address (names through the
 // system resolver, first answer).
 std::optional<npk::transport::Address> resolve_host_port(const std::string& host_port);
+
+// A seat the lobby gave (its /me answer while the room plays): the room and
+// the seat's token, 32 hex digits from the lobby, 16 bytes here. The game
+// server checks it with netplay-kit's Join, the first message sent.
+struct LobbySeat {
+  std::string room_id;
+  std::array<std::uint8_t, 16> token{};
+};
+std::optional<std::array<std::uint8_t, 16>> parse_seat_token(std::string_view hex);
 
 class ServerHost {
  public:
@@ -62,6 +73,11 @@ class ClientHost {
              const Token& token, const npk::transport::ClientConfig& transport = {},
              const ClientMatchConfig& match = {});
 
+  // Through the lobby: Join with the seat first, then the game's Hello.
+  ClientHost(npk::transport::Link& link, const npk::transport::Address& server, const Level& level,
+             const LobbySeat& seat, const npk::transport::ClientConfig& transport = {},
+             const ClientMatchConfig& match = {});
+
   void update(Micros now, const ClientMatch::Sampler& sample);
 
   ClientMatch& match() { return match_; }
@@ -73,6 +89,7 @@ class ClientHost {
   npk::transport::Client client_;
   ClientMatch match_;
   Token token_;
+  std::optional<LobbySeat> seat_;
   bool connecting_ = false;
   bool said_hello_ = false;
   Micros last_update_ = 0;

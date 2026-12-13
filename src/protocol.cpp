@@ -1,5 +1,6 @@
 #include "cosmic_frontier/protocol.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "cosmic_frontier/net/bits.hpp"
@@ -284,6 +285,7 @@ std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseli
     w.write(static_cast<std::uint32_t>(m.match->phase), 2);
     w.write(m.match->phase_end, 32);
     w.write(m.match->score_limit, 8);
+    w.write_bool(m.match->single);
     w.write_varint(static_cast<std::uint32_t>(m.match->rows.size()));
     for (const auto& [seat, row] : m.match->rows) {
       w.write(seat, kSeatBits);
@@ -358,6 +360,7 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
     info.phase = static_cast<MatchPhase>(phase);
     info.phase_end = r.read(32);
     info.score_limit = static_cast<std::uint8_t>(r.read(8));
+    info.single = r.read_bool();
     const std::uint32_t n = r.read_varint();
     if (!r.ok() || n > kMaxPlayers) return std::nullopt;
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -375,6 +378,25 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
   }
   if (!r.ok() || r.remaining() >= 8) return std::nullopt;
   return m;
+}
+
+std::vector<std::size_t> standings(const std::vector<SeatScore>& rows) {
+  std::vector<std::size_t> order;
+  for (std::size_t s = 0; s < rows.size(); ++s)
+    if (rows[s].present) order.push_back(s);
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    if (rows[a].kills != rows[b].kills) return rows[a].kills > rows[b].kills;
+    return rows[a].deaths < rows[b].deaths;
+  });
+  return order;
+}
+
+std::vector<std::size_t> winners(const std::vector<SeatScore>& rows) {
+  auto order = standings(rows);
+  if (order.empty()) return order;
+  const SeatScore& top = rows[order.front()];
+  std::erase_if(order, [&](std::size_t s) { return rows[s].kills != top.kills || rows[s].deaths != top.deaths; });
+  return order;
 }
 
 }  // namespace cosmic_frontier
