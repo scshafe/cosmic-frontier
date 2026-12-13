@@ -664,8 +664,12 @@ How they are measured:
      back with the same token (netplay-kit's decision 0006 policy: the match
      never pauses). No one coming within a minute is a no-show; everyone gone
      for 30 seconds, abandoned.
-   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app gives it
-     HTTPS, `cf_bot --lobby` netplay-kit's plain-HTTP client.
+   - *The lobby client* (`lobby_client.hpp`) is shared C++: the app will give
+     it HTTPS, `cf_bot --lobby` gives it netplay-kit's plain-HTTP client. The
+     lobby's parts build on Linux only for now: netplay-kit's JSON does not
+     build at the app's floor (macOS 14), asked for in
+     `docs/requests/0002-netplay-kit-json-on-older-macos.md`; the app's lobby
+     screens wait for it.
    - *Tested:* `tests/lobby_test.cpp` (netplay-kit's lobby and game server and
      two GameClients in one process, to the result), `scripts/lobby-e2e`
      (the real programs over loopback).
@@ -688,10 +692,10 @@ How they are measured:
   "What the host has": host.conf, `tag:cosmic-frontier` with UDP 7777, the
   keys, the runner labelled `cosmic-frontier-prod`), and two Macs to try it
   on.
-- At milestone 5: netplay-kit's change to host a non-rollback match, taken to
-  that project's agent: drafted in `docs/requests/0001-netplay-kit-hosted-matches.md`
-  (a hosted-match interface in its game server, up to 64 seats, the loop
-  waking when a match needs it).
+- At milestone 5: netplay-kit's change to host a non-rollback match (request
+  0001, done in netplay-kit #31), and its JSON building for macOS below 26
+  (`docs/requests/0002-netplay-kit-json-on-older-macos.md`), taken to that
+  project's agent.
 - Not blocking, found at milestone 2: netplay-kit's transport sends an
   acknowledgement-only packet each time it is updated after receiving
   anything, so a server that receives 60 input packets a second from a player

@@ -21,19 +21,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#ifdef CF_WITH_LOBBY
 #include <npk/gameserver/game_server.hpp>
 #include <npk/http/client.hpp>
+#endif
 #include <npk/transport/sim_link.hpp>
 
 #include "check.hpp"
 #include "cosmic_frontier/bot.hpp"
 #include "cosmic_frontier/host.hpp"
+#ifdef CF_WITH_LOBBY
 #include "cosmic_frontier/hosted.hpp"
+#endif
 
 using namespace cosmic_frontier;
 namespace nt = npk::transport;
@@ -102,17 +107,22 @@ int main(int argc, char** argv) {
   const auto server_addr = nt::Address::v4(10, 0, 0, 1, 7777);
   auto server_link = net.make_link(server_addr);
   std::optional<ServerHost> host;
-  std::unique_ptr<npk::gameserver::GameServer> game_server;
-  HostedMatch* room = nullptr;  // the game server's one room
+  const ServerMatch* room = nullptr;              // hosted: the game server's one room's match
+  std::function<void(Micros)> update_hosted;   // hosted: the game server's loop
   std::vector<LobbySeat> seats(players);
   if (!hosted) {
     host.emplace(*server_link, level, mc, sc);
   } else {
+#ifndef CF_WITH_LOBBY
+    std::fprintf(stderr, "--hosted needs the lobby's parts (CF_BUILD_LOBBY, Linux)\n");
+    return 2;
+#else
+    std::shared_ptr<npk::gameserver::GameServer> game_server;
     npk::gameserver::GameServerConfig gc;
     auto make = match_factory(level);
     gc.match_factory = [&, make](npk::session::MatchIo& io, std::size_t n, const npk::json::Value& o) {
       auto m = make(io, n, o);
-      room = static_cast<HostedMatch*>(m.get());
+      room = &static_cast<HostedMatch*>(m.get())->match();
       return m;
     };
     gc.control_secret = "load-test-control-secret-0123456789";
@@ -152,8 +162,10 @@ int main(int argc, char** argv) {
       return 1;
     }
     if (!damage) std::fprintf(stderr, "--no-damage is not available with --hosted\n");
+    update_hosted = [game_server](Micros now) { game_server->update(now); };
+#endif
   }
-  auto stats = [&]() -> const ServerMatchStats& { return host ? host->match().stats() : room->match().stats(); };
+  auto stats = [&]() -> const ServerMatchStats& { return host ? host->match().stats() : room->stats(); };
 
   std::vector<std::unique_ptr<nt::SimLink>> links;
   std::vector<std::unique_ptr<ClientHost>> clients;
@@ -180,7 +192,7 @@ int main(int argc, char** argv) {
   for (Micros now = 0; now < end; now += 1000) {
     net.advance(1000);
     if (host) host->update(now);
-    else game_server->update(now);
+    else update_hosted(now);
     for (std::size_t i = 0; i < players; ++i)
       clients[i]->update(now, [&](const PlayerState& self) { return bots[i].think(self, clients[i]->match()); });
     if (now + 1000 >= warmup && now < warmup) {
@@ -234,7 +246,7 @@ int main(int argc, char** argv) {
       const auto& st = clients[i]->match().stats();
       std::fprintf(stderr, "client %zu seat %zu: next_step %u server %llu updates %llu jumps %llu corr %llu undecodable %llu stale %llu\n", i,
                    clients[i]->match().seat(), clients[i]->match().next_step(),
-                   static_cast<unsigned long long>(host ? host->match().world().steps() : room->match().world().steps()),
+                   static_cast<unsigned long long>(host ? host->match().world().steps() : room->world().steps()),
                    static_cast<unsigned long long>(st.updates), static_cast<unsigned long long>(st.clock_jumps),
                    static_cast<unsigned long long>(st.corrections), static_cast<unsigned long long>(st.updates_undecodable),
                    static_cast<unsigned long long>(st.updates_stale));

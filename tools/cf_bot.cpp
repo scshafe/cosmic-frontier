@@ -23,12 +23,16 @@
 #include <thread>
 #include <vector>
 
+#ifdef CF_WITH_LOBBY
 #include <npk/http/client.hpp>
+#endif
 #include <npk/transport/udp_socket.hpp>
 
 #include "cosmic_frontier/bot.hpp"
 #include "cosmic_frontier/host.hpp"
+#ifdef CF_WITH_LOBBY
 #include "cosmic_frontier/lobby_client.hpp"
+#endif
 
 using namespace cosmic_frontier;
 namespace nt = npk::transport;
@@ -48,7 +52,9 @@ int usage() {
 int main(int argc, char** argv) {
   std::string server_arg, lobby_arg, level_path = "levels/box.level";
   std::size_t count = 1;
+#ifdef CF_WITH_LOBBY
   RoomOptions room_options;
+#endif
   double seconds = 10;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -59,9 +65,11 @@ int main(int argc, char** argv) {
     else if (a == "--bots") count = static_cast<std::size_t>(std::atoi(v));
     else if (a == "--seconds") seconds = std::atof(v);
     else if (a == "--level") level_path = v;
+#ifdef CF_WITH_LOBBY
     else if (a == "--lobby") lobby_arg = v;
     else if (a == "--room-bots") room_options.bots = static_cast<std::size_t>(std::atoi(v));
     else if (a == "--score-limit") room_options.score_limit = static_cast<std::uint8_t>(std::atoi(v));
+#endif
     else return usage();
   }
   if (server_arg.empty() == lobby_arg.empty() || count == 0 || count > kMaxPlayers || seconds <= 0) return usage();
@@ -89,6 +97,7 @@ int main(int argc, char** argv) {
 
   // Through the lobby: a room, a seat for each bot, ready, and where to play.
   std::vector<LobbySeat> seats;
+#ifdef CF_WITH_LOBBY
   const nt::Micros began = nt::steady_now_us();
   if (!lobby_arg.empty()) {
     const auto hp = npk::http::parse_host_port(lobby_arg, 80);
@@ -153,6 +162,8 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
+
+#endif
 
   std::vector<std::unique_ptr<nt::UdpSocket>> sockets;
   std::vector<std::unique_ptr<ClientHost>> clients;

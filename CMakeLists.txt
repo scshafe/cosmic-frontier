@@ -10,6 +10,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/Jolt.cmake)
+if(APPLE)
+  set(CF_NOT_APPLE OFF)
+else()
+  set(CF_NOT_APPLE ON)
+endif()
+# The lobby's parts (below) build where the servers run: Linux.
+option(CF_BUILD_LOBBY "Build the lobby's parts (cf_gameserver, npk_lobby, cf_bot --lobby)" ${CF_NOT_APPLE})
 include(cmake/NetplayKit.cmake)
 
 # The simulation follows Jolt's rules for cross-platform determinism
@@ -42,15 +49,26 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 # The matches on netplay-kit's transport (server, bots, load test).
-add_library(cosmic_frontier_host src/host.cpp src/lobby_client.cpp)
+add_library(cosmic_frontier_host src/host.cpp)
 target_link_libraries(cosmic_frontier_host PUBLIC cosmic_frontier_core npk_client)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_host PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
+# The lobby's parts (a player's side of it, and our match behind netplay-kit's
+# game server) build where the servers run: Linux. netplay-kit's JSON, which
+# they use, does not build at the macOS app's floor (macOS 14: it needs
+# std::from_chars for doubles, macOS 26); docs/requests/0002.
+if(CF_BUILD_LOBBY)
+add_library(cosmic_frontier_lobby src/lobby_client.cpp)
+target_link_libraries(cosmic_frontier_lobby PUBLIC cosmic_frontier_host npk_json)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(cosmic_frontier_lobby PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 # A match through netplay-kit's lobby: our match behind its game server.
 add_library(cosmic_frontier_hosted src/hosted.cpp)
-target_link_libraries(cosmic_frontier_hosted PUBLIC cosmic_frontier_core npk_hosting)
+target_link_libraries(cosmic_frontier_hosted PUBLIC cosmic_frontier_lobby npk_hosting)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cosmic_frontier_hosted PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
@@ -58,6 +76,7 @@ add_executable(cf_gameserver server/gameserver_main.cpp)
 target_link_libraries(cf_gameserver PRIVATE cosmic_frontier_hosted)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(cf_gameserver PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
 endif()
 
 # The client without a window: what the macOS app draws and how input becomes
@@ -75,7 +94,12 @@ foreach(exe cf_server cf_bot)
   else()
     add_executable(${exe} tools/cf_bot.cpp)
   endif()
-  target_link_libraries(${exe} PRIVATE cosmic_frontier_host npk_hosting)
+  if(CF_BUILD_LOBBY)
+    target_link_libraries(${exe} PRIVATE cosmic_frontier_lobby npk_hosting)
+    target_compile_definitions(${exe} PRIVATE CF_WITH_LOBBY=1)
+  else()
+    target_link_libraries(${exe} PRIVATE cosmic_frontier_host)
+  endif()
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(${exe} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   endif()
@@ -115,6 +139,7 @@ if(BUILD_TESTING)
     add_test(NAME cf_${name} COMMAND cf_${name}_test)
   endforeach()
 
+  if(CF_BUILD_LOBBY)
   add_executable(cf_lobby_test tests/lobby_test.cpp)
   target_link_libraries(cf_lobby_test PRIVATE cosmic_frontier_hosted cosmic_frontier_client)
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -122,6 +147,7 @@ if(BUILD_TESTING)
   endif()
   target_compile_definitions(cf_lobby_test PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
   add_test(NAME cf_lobby COMMAND cf_lobby_test)
+  endif()
   add_executable(cf_client_test tests/client_test.cpp)
   target_link_libraries(cf_client_test PRIVATE cosmic_frontier_client)
   target_compile_definitions(cf_client_test PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
@@ -131,7 +157,12 @@ if(BUILD_TESTING)
   add_test(NAME cf_client COMMAND cf_client_test)
 
   add_executable(cf_loadtest tests/loadtest.cpp)
-  target_link_libraries(cf_loadtest PRIVATE cosmic_frontier_hosted cosmic_frontier_host)
+  if(CF_BUILD_LOBBY)
+    target_link_libraries(cf_loadtest PRIVATE cosmic_frontier_hosted)
+    target_compile_definitions(cf_loadtest PRIVATE CF_WITH_LOBBY=1)
+  else()
+    target_link_libraries(cf_loadtest PRIVATE cosmic_frontier_host)
+  endif()
   target_compile_definitions(cf_loadtest PRIVATE CF_LEVELS_DIR="${CF_LEVELS_DIR}")
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(cf_loadtest PRIVATE -Wall -Wextra -Wpedantic -Werror)
@@ -142,8 +173,10 @@ if(BUILD_TESTING)
 
   # The real executables over UDP on loopback.
   add_test(NAME cf_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/e2e $<TARGET_FILE:cf_server> $<TARGET_FILE:cf_bot>)
-  add_test(NAME cf_lobby_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/lobby-e2e
-           $<TARGET_FILE:npk_lobby> $<TARGET_FILE:cf_gameserver> $<TARGET_FILE:cf_bot>)
+  if(CF_BUILD_LOBBY)
+    add_test(NAME cf_lobby_e2e COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/lobby-e2e
+             $<TARGET_FILE:npk_lobby> $<TARGET_FILE:cf_gameserver> $<TARGET_FILE:cf_bot>)
+  endif()
   set_tests_properties(cf_e2e PROPERTIES TIMEOUT 60)
 
   if(APPLE)
