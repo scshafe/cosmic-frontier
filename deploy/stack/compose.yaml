@@ -3,14 +3,17 @@
 # host's tools/stack validates it against an allowlist before anything runs; infra's
 # stacks/cosmic-frontier/host.conf grants the node and nothing else.
 #
-# Topology: one network namespace, the sidecar's. cf_server runs in it (`network_mode:
-# service:ts-cosmic-frontier`) and listens on UDP 7777 there; players reach it on the node's tailnet
-# address, port 7777 (netplay-kit's docs/design.md "Network path" measured that a userspace
-# sidecar forwards inbound UDP to a service in its namespace). Nothing is published on the host.
-# cf_server also answers GET /healthz on 127.0.0.1:8080 in the namespace, which `tailscale serve`
-# (serve.json) puts on the node's HTTPS name for the deploy's health probe. Under userspace
-# Tailscale a tailnet peer reaches every port listening in the namespace; 8080 answers only
-# /healthz (counters, nothing secret) and the game port needs the match token.
+# Topology: one network namespace, the sidecar's, as ledgefall's stack. Two services run in it
+# (`network_mode: service:ts-cosmic-frontier`), from one image (../../Dockerfile, stage `stack`):
+#   lobby            netplay-kit's lobby and the home page, HTTP on 127.0.0.1:8080, which
+#                    `tailscale serve` (serve.json) puts on the node's HTTPS name (TCP 443): players'
+#                    apps and browsers, and the deploy's health probe (/api/status)
+#   cosmic-frontier  cf_gameserver: the matches, UDP 7777 on the node's tailnet address (netplay-kit's
+#                    docs/design.md "Network path": a userspace sidecar forwards inbound UDP to a
+#                    service in its namespace); its control port, 127.0.0.1:9000, is the lobby's only
+# Nothing is published on the host. Under userspace Tailscale a tailnet peer reaches every port
+# listening in the namespace: the lobby and control ports bind 127.0.0.1, the control calls need
+# NPK_CONTROL_SECRET, and a player gets into a match only with the seat token the lobby gave them.
 name: cosmic-frontier
 
 networks:
@@ -38,22 +41,26 @@ services:
     networks:
       egress: {}
 
-  cosmic-frontier:
+  lobby:
     image: ${COSMIC_FRONTIER_IMAGE}
-    container_name: cosmic-frontier
+    container_name: cosmic-frontier-lobby
+    entrypoint: ["/npk-lobby"]
     init: true
-    user: "65534:65534"  # nobody, as the image sets; the server keeps no state
+    user: "65534:65534"  # nobody, as the image sets; rooms live in memory
     restart: unless-stopped
     network_mode: service:ts-cosmic-frontier
     depends_on: [ts-cosmic-frontier]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    # The image's command: --port 7777 --level levels/box.level --seats 8 --health-port 8080.
     environment:
-      CF_MATCH_TOKEN: ${CF_MATCH_TOKEN:?set CF_MATCH_TOKEN in .env}
-    # The game loop's own answer (stack.toml [check]); the image has no curl, so bash's /dev/tcp
-    # does the request. scripts/image-e2e runs this same command against the image.
+      NPK_BIND: 127.0.0.1
+      NPK_HTTP_PORT: "8080"
+      NPK_MAX_SEATS: "64"
+      NPK_SITE_FILE: /opt/cosmic-frontier/site.json
+      NPK_CONTROL_SECRET: ${NPK_CONTROL_SECRET:?set NPK_CONTROL_SECRET in .env}
+    # The lobby's status (stack.toml [check]); the image has no curl, so bash's /dev/tcp does the
+    # request. scripts/image-e2e runs this same command against the image.
     healthcheck:
       test:
         - CMD
@@ -61,9 +68,49 @@ services:
         - -c
         - |
           exec 3<>/dev/tcp/127.0.0.1/8080 &&
-          printf 'GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3 &&
+          printf 'GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3 &&
           head -n 1 <&3 | grep -q ' 200 '
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  cosmic-frontier:
+    image: ${COSMIC_FRONTIER_IMAGE}
+    container_name: cosmic-frontier  # carries the image tag: the live-commit container
+    entrypoint: ["/cf-gameserver"]
+    init: true
+    user: "65534:65534"
+    restart: unless-stopped
+    network_mode: service:ts-cosmic-frontier
+    depends_on: [ts-cosmic-frontier, lobby]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CF_LEVEL: levels/box.level
+      NPK_UDP_PORT: "7777"
+      NPK_CONTROL_PORT: "9000"
+      NPK_CONTROL_BIND: 127.0.0.1
+      NPK_LOBBY: 127.0.0.1:8080
+      NPK_ADVERTISE_CONTROL: 127.0.0.1:9000
+      # What the lobby tells players' apps: the node's tailnet name and the UDP port.
+      NPK_ADVERTISE_UDP: ${NPK_PUBLIC_UDP:?set NPK_PUBLIC_UDP in .env, e.g. cosmic-frontier.<tailnet>.ts.net:7777}
+      NPK_MAX_MATCHES: "8"
+      NPK_MAX_SEATS: "64"
+      NPK_CONTROL_SECRET: ${NPK_CONTROL_SECRET:?set NPK_CONTROL_SECRET in .env}
+    # Registered with the lobby: the lobby counts it as a live game server. Same namespace, so the
+    # lobby's own port answers.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"game_servers":[1-9]' <&3
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

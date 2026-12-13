@@ -678,6 +678,11 @@ How they are measured:
      acknowledgement packets are mostly absorbed by the traffic).
    - `cf_server` (one endless match, a shared token, no lobby) stays for
      trying the game without a lobby and for the load tests.
+   **Lobby deploy built:** the stack runs netplay-kit's lobby (with the home
+   page, `site/site.json`) and `cf_gameserver` from one image, as ledgefall's;
+   the lobby on the node's HTTPS name (TCP 443), the game on UDP 7777. The
+   shared match token goes: each seat of each match has its own token from
+   the lobby.
 6. **Your choices.** Boost (decision 2), the pickup projectile weapon
    (decision 4), the setting's look for a second level (decision 1), team
    deathmatch, characters (decision 6). Move the network mode to netplay-kit.
