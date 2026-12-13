@@ -10,8 +10,9 @@
 // Directly (Cmd-D) asks instead for a server (host:port) and its match token,
 // for cf_server; CF_SERVER and CF_MATCH_TOKEN, when both are set, go straight
 // there. Click in the game window to aim with the mouse; Esc gives the
-// mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps, the left
-// mouse button fires (once the mouse is aiming).
+// mouse back; Cmd-Q quits. WASD or the arrow keys move, Space jumps, Shift
+// boosts (the jetpack), the left mouse button fires (once the mouse is
+// aiming).
 //
 // `CosmicFrontier --check [picture.png]` renders one frame of the level off
 // screen mid-fight (rifle, tracer, hit marker, health), checks it is not blank
@@ -75,6 +76,7 @@ std::string level_path() {
   float _dx;
   float _dy;
   BOOL _fire;
+  BOOL _boost;  // Shift: a modifier, so it comes as flagsChanged, not keyDown
 }
 
 - (BOOL)acceptsFirstResponder {
@@ -91,6 +93,10 @@ std::string level_path() {
 
 - (void)keyUp:(NSEvent*)event {
   _down.erase(event.keyCode);
+}
+
+- (void)flagsChanged:(NSEvent*)event {
+  _boost = (event.modifierFlags & NSEventModifierFlagShift) != 0;
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -138,6 +144,7 @@ std::string level_path() {
 - (void)clearKeys {
   _down.clear();
   _fire = NO;
+  _boost = NO;
 }
 
 - (cfc::InputFrame)takeInput {
@@ -149,6 +156,7 @@ std::string level_path() {
   in.held[cfc::kKeyLeft] = held(kKeyA, kKeyLeftArrow);
   in.held[cfc::kKeyRight] = held(kKeyD, kKeyRightArrow);
   in.held[cfc::kKeyJump] = held(kKeySpace, kKeySpace);
+  in.held[cfc::kKeyBoost] = _boost;
   in.fire = _fire && _captured;
   in.mouse_dx = _dx;
   in.mouse_dy = _dy;

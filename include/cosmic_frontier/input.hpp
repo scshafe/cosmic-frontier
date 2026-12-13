@@ -20,7 +20,7 @@ enum Button : std::uint8_t {
   kJump = 1u << 4,
   kCrouch = 1u << 5,  // reserved: not used yet
   kFire = 1u << 6,    // the rifle (combat.hpp)
-  kBoost = 1u << 7,   // reserved: decision 2
+  kBoost = 1u << 7,   // the jetpack boost (decision 2; world.hpp)
 };
 
 // Look direction as integers, so client and server agree exactly.

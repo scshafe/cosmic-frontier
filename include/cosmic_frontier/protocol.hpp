@@ -35,7 +35,7 @@
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 5;
+inline constexpr std::uint16_t kProtocolVersion = 6;
 inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
@@ -76,6 +76,7 @@ struct OwnState {
   std::int32_t pos[3] = {};  // units of kPositionQuantum
   std::int32_t vel[3] = {};  // units of kVelocityQuantum
   bool on_ground = false;
+  std::uint8_t fuel = 0;     // boost left, in steps (0..kBoostFuelSteps)
 
   friend bool operator==(const OwnState&, const OwnState&) = default;
 };

@@ -27,7 +27,7 @@
 
 namespace cosmic_frontier::client {
 
-enum Key : std::uint8_t { kKeyForward, kKeyBack, kKeyLeft, kKeyRight, kKeyJump, kKeyCount };
+enum Key : std::uint8_t { kKeyForward, kKeyBack, kKeyLeft, kKeyRight, kKeyJump, kKeyBoost, kKeyCount };
 
 struct InputFrame {
   float mouse_dx = 0;  // points moved since the last frame; right is positive
@@ -88,8 +88,8 @@ std::vector<Instance> level_boxes(const Level& level);
 
 // The level seen from a spawn point, with one player standing 4 m ahead and
 // the crosshair and a full health bar over it; with `action`, mid-fight: the
-// rifle in view firing (flash and tracer) at that player, a hit marker and
-// health at 60. The app's render check draws it. width and height in points.
+// rifle in view firing (flash and tracer) at that player, who is boosting
+// (the jet flame), a hit marker and health at 60. The app's render check draws it. width and height in points.
 RenderFrame level_preview(const Level& level, std::size_t spawn, float width, float height, bool action = false);
 
 // A seat's name until players have names (milestone 5): its suit colour.

@@ -121,14 +121,20 @@ void set_scene(RenderFrame& f) {
   f.light_dir = {-0.4f / l, -1.0f / l, -0.3f / l};
 }
 
-void add_player(RenderFrame& f, std::size_t seat, const float pos[3], std::uint16_t yaw_units) {
+void add_player(RenderFrame& f, std::size_t seat, const float pos[3], std::uint16_t yaw_units, bool boosting) {
   const Mat4 body = translation(pos[0], pos[1], pos[2]) * rotation_y(yaw_radians(yaw_units));
   f.capsules.push_back({body, rgb(kSeatColours[seat % 8])});
   // A dark visor on the front of the head, so others can see where you face,
-  // and a rifle held at the right hip.
+  // a rifle held at the right hip, and the jetpack on the back.
   f.boxes.push_back({body * translation(0, 1.52f, -0.30f) * scaling(0.48f, 0.16f, 0.22f), rgb(0x10161e)});
   f.boxes.push_back({body * translation(0.30f, 1.15f, -0.45f) * scaling(0.08f, 0.10f, 0.70f), rgb(0x2a2f36)});
+  f.boxes.push_back({body * translation(0, 1.10f, 0.42f) * scaling(0.40f, 0.48f, 0.16f), rgb(0x3a4048)});
+  if (boosting) {  // its flame, below the pack
+    Instance flame{body * translation(0, 0.62f, 0.44f) * scaling(0.16f, 0.48f, 0.10f), rgb(0xffa040), 1.0f};
+    f.boxes.push_back(flame);
+  }
 }
+
 
 std::array<float, 3> transform_point(const Mat4& m, const std::array<float, 3>& p) {
   const auto r = m * std::array<float, 4>{p[0], p[1], p[2], 1};
@@ -212,6 +218,13 @@ void health_bar(Overlay& o, int health) {
   if (f > 0) o.corner_rect(26, 26, w * f, h, c);
 }
 
+void fuel_bar(Overlay& o, int fuel) {
+  const float w = 180, h = 6;
+  o.corner_rect(24, 42, w + 4, h + 4, {0, 0, 0, 0.45f});
+  const float f = static_cast<float>(std::clamp(fuel, 0, static_cast<int>(kBoostFuelSteps))) / kBoostFuelSteps;
+  if (f > 0) o.corner_rect(26, 44, w * f, h, {0.35f, 0.75f, 1.0f, 0.9f});
+}
+
 void hit_marker(Overlay& o, float alpha, bool head) {
   const std::array<float, 4> c =
       head ? std::array<float, 4>{1.0f, 0.35f, 0.3f, alpha} : std::array<float, 4>{1, 1, 1, alpha};
@@ -260,7 +273,7 @@ RenderFrame level_preview(const Level& level, std::size_t spawn, float width, fl
   const auto& sp = level.spawns.at(spawn % level.spawns.size());
   const float yaw = static_cast<float>(sp.yaw) * kPi / 180.0f;
   const float feet[3] = {sp.pos[0] * 0.01f - 4 * std::sin(yaw), sp.pos[1] * 0.01f, sp.pos[2] * 0.01f - 4 * std::cos(yaw)};
-  add_player(f, 1, feet, yaw_units_of(yaw + kPi));
+  add_player(f, 1, feet, yaw_units_of(yaw + kPi), action);
   f.eye = {sp.pos[0] * 0.01f, sp.pos[1] * 0.01f + kEyeHeight, sp.pos[2] * 0.01f};
   const float pitch = -0.08f;
   const float aspect = width / std::max(1.0f, height);
@@ -301,6 +314,7 @@ Input GameClient::sample(const PlayerState& self) {
   if (held_[kKeyLeft]) in.buttons |= kLeft;
   if (held_[kKeyRight]) in.buttons |= kRight;
   if (held_[kKeyJump]) in.buttons |= kJump;
+  if (held_[kKeyBoost]) in.buttons |= kBoost;
   if (fire_) in.buttons |= kFire;
   in.yaw = yaw_units_of(yaw_);
   in.pitch = pitch_units_of(pitch_);
@@ -451,7 +465,7 @@ RenderFrame GameClient::frame(float width, float height) const {
   const bool playing = m.state() == ClientMatch::State::Playing;
   if (playing)
     for (std::size_t s = 0; s < m.seats(); ++s)
-      if (auto o = m.other(s)) add_player(f, s, o->pos, o->yaw);
+      if (auto o = m.other(s)) add_player(f, s, o->pos, o->yaw, o->boosting);
   f.eye = eye();
   const float aspect = width / std::max(1.0f, height);
   constexpr float kDeg = kPi / 180.0f;
@@ -473,6 +487,7 @@ RenderFrame GameClient::frame(float width, float height) const {
   if (hurt > 0) o.fill({0.8f, 0.05f, 0.05f, 0.30f * hurt});
   if (playing && m.down()) o.fill({0.02f, 0.02f, 0.05f, 0.5f});
   if (playing) health_bar(o, m.health());
+  if (playing && !m.down()) fuel_bar(o, m.own().fuel);
   return f;
 }
 

@@ -61,10 +61,11 @@ int main() {
   }
   {  // The preview: the level, one player in view in front of the camera.
     RenderFrame f = level_preview(box, 0, 1600, 900);
-    CHECK(f.capsules.size() == 1 && f.boxes.size() == box.boxes.size() + 2);  // the level, a visor, a rifle
+    CHECK(f.capsules.size() == 1 && f.boxes.size() == box.boxes.size() + 3);  // the level, a visor, a rifle, a jetpack
     CHECK(f.overlay.size() == 4 * 6 + 2 * 6);  // the crosshair's four ticks, the health bar and its back
     RenderFrame act = level_preview(box, 0, 1600, 900, true);
-    CHECK(act.boxes.size() == f.boxes.size() + 3 + 1);  // the rifle (two boxes and a flash) and the tracer
+    // the rifle (two boxes and a flash), the tracer, and the other player's jet flame
+    CHECK(act.boxes.size() == f.boxes.size() + 3 + 1 + 1);
     CHECK(act.overlay.size() == f.overlay.size() + 4 * 6);  // and the hit marker
     const auto& m = f.capsules[0].model;
     const auto c = f.view_proj * std::array<float, 4>{m.at(0, 3), m.at(1, 3) + 1.0f, m.at(2, 3), 1};
@@ -101,7 +102,7 @@ int main() {
     CHECK(!a.lost());
     RenderFrame f = a.frame(1600, 900);
     CHECK(f.capsules.size() == 1);                       // b, not a itself
-    CHECK(f.boxes.size() == box.boxes.size() + 2 + 2);   // the level, b's visor and rifle, a's own rifle (two boxes)
+    CHECK(f.boxes.size() == box.boxes.size() + 3 + 2);   // the level, b's visor, rifle and jetpack, a's own rifle (two boxes)
     const PlayerState& own = a.match().own();
     CHECK(near(f.eye[1], own.pos[1] + kEyeHeight, 0.01f));
 

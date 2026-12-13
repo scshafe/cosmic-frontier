@@ -302,6 +302,7 @@ std::optional<PlayerState> ClientMatch::other(std::size_t seat) const {
   p.yaw = lerp_yaw(pa.yaw, pb.yaw, t);
   p.pitch = static_cast<std::int16_t>(std::lround(pa.pitch + (pb.pitch - pa.pitch) * t));
   p.on_ground = t < 0.5 ? pa.on_ground : pb.on_ground;
+  p.boosting = t < 0.5 ? pa.boosting : pb.boosting;
   return p;
 }
 

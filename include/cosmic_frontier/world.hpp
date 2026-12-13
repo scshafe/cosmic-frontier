@@ -35,7 +35,19 @@ struct MoveTuning {
   float jump_speed = 7.0f;      // m/s upwards
   float gravity = 20.0f;        // m/s^2
   float max_fall_speed = 40.0f; // m/s
+  // The jetpack boost (decision 2): while Boost is held and there is fuel, an
+  // upward push beyond gravity, up to a climbing speed.
+  float boost_accel = 34.0f;      // m/s^2 upwards (net of gravity: 14)
+  float boost_rise_speed = 5.0f;  // m/s: it pushes no faster upwards than this
 };
+
+// Boost fuel, in steps of boosting: 1.5 s full. It refills one step per step
+// on the ground (1.5 s from empty) and is full at every spawn.
+inline constexpr std::uint8_t kBoostFuelSteps = 90;
+
+// A player whose feet fall below this height (m) is put back at their spawn
+// point: a level with a gap, or a way over its walls, cannot lose anyone.
+inline constexpr float kOutOfWorldY = -50.0f;
 
 // The player body: a standing capsule; position is the feet.
 inline constexpr float kPlayerHeight = 1.8f;
@@ -48,6 +60,8 @@ struct PlayerState {
   std::uint16_t yaw = 0;
   std::int16_t pitch = 0;
   bool on_ground = false;
+  bool boosting = false;                  // the boost pushed this step (others see the flame)
+  std::uint8_t fuel = kBoostFuelSteps;    // boost left, in steps
   bool active = true;  // an inactive seat is not simulated, not solid, and not sent
 };
 
