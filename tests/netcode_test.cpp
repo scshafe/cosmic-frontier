@@ -143,7 +143,8 @@ class Harness {
 Input walker(std::size_t client, std::uint32_t step) {
   // Each client walks its own pattern; started far apart, they never meet.
   Input in;
-  in.buttons = static_cast<std::uint8_t>(kForward | ((step / 90) % 2 ? kLeft : 0) | (step % 70 == 0 ? kJump : 0));
+  in.buttons = static_cast<std::uint8_t>(kForward | ((step / 90) % 2 ? kLeft : 0) | (step % 70 == 0 ? kJump : 0) |
+                                         (step % 240 < 50 ? kBoost : 0));
   in.yaw = static_cast<std::uint16_t>(client * 20000 + step * 40);
   return in;
 }
@@ -207,6 +208,7 @@ int main() {
     if (other && truth) {
       float d = 0;
       for (int k = 0; k < 3; ++k) d += (other->pos[k] - truth->pos[k]) * (other->pos[k] - truth->pos[k]);
+      std::printf("netcode: other drawn %.3f m from the server's, vel y %.2f\n", std::sqrt(d), truth->vel[1]);
       CHECK(std::sqrt(d) < 0.15f);  // within about one step of walking
     }
     // Nobody draws a seat that is empty.
