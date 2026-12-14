@@ -76,6 +76,7 @@ std::string level_path() {
   float _dx;
   float _dy;
   BOOL _fire;
+  std::optional<cosmic_frontier::Slot> _select;
   BOOL _boost;  // Shift: a modifier, so it comes as flagsChanged, not keyDown
 }
 
@@ -88,6 +89,8 @@ std::string level_path() {
     [self releaseMouse];
     return;
   }
+  if (event.keyCode == 18) _select = cosmic_frontier::Slot::Rifle;   // 1
+  if (event.keyCode == 19) _select = cosmic_frontier::Slot::Plasma;  // 2
   _down.insert(event.keyCode);
 }
 
@@ -143,12 +146,15 @@ std::string level_path() {
 
 - (void)clearKeys {
   _down.clear();
+  _select.reset();
   _fire = NO;
   _boost = NO;
 }
 
 - (cfc::InputFrame)takeInput {
   cfc::InputFrame in;
+  in.select = _select;
+  _select.reset();
   auto held = [&](unsigned short a, unsigned short b) { return _down.count(a) > 0 || _down.count(b) > 0; };
   in.scoreboard = _down.count(kKeyTab) > 0;
   in.held[cfc::kKeyForward] = held(kKeyW, kKeyUpArrow);

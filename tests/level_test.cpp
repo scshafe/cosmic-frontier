@@ -20,6 +20,13 @@ int main() {
   CHECK(box.name == "Box Room");
   CHECK(box.boxes.size() == 14);
   CHECK(box.spawns.size() == 8);
+  CHECK(box.plasma && (*box.plasma)[1] == 150);
+  auto moved = box;
+  if (moved.plasma) ++(*moved.plasma)[2];
+  CHECK(level_hash(moved) != level_hash(box));
+  CHECK(error_line(std::string(kHead) + "plasma 0 0\n") == 4);
+  CHECK(error_line(std::string(kHead) + "plasma 0 -100001 0\n") == 4);
+  CHECK(error_line(std::string(kHead) + "plasma 1 2 3\nplasma 2 3 4\n") == 5);
   CHECK(box.boxes[0].size[0] == 4100 && box.boxes[0].centre[1] == -50 && box.boxes[0].rgb == 0x5a6270);
   CHECK(box.boxes[6].roll == 20);
 

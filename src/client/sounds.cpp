@@ -62,6 +62,12 @@ void normalise(std::vector<float>& out, float peak) {
 std::vector<float> synthesize(Sound sound) {
   std::vector<float> s;
   switch (sound) {
+    case Sound::Plasma:
+      s = make(0.34);
+      add_tone(s, 850, 110, 1.0, 0.09);
+      add_tone(s, 460, 70, 0.5, 0.08);
+      normalise(s, 0.65f);
+      break;
     case Sound::Shot:  // a sharp crack over a short low thump
       s = make(0.22);
       add_noise(s, 1.0, 0.030, 5000);

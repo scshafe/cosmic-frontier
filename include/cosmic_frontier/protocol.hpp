@@ -35,7 +35,7 @@
 
 namespace cosmic_frontier {
 
-inline constexpr std::uint16_t kProtocolVersion = 6;
+inline constexpr std::uint16_t kProtocolVersion = 7;
 inline constexpr std::size_t kTokenBytes = 32;
 inline constexpr std::size_t kMaxInputsPerPacket = 8;
 inline constexpr std::size_t kInputRedundancy = 3;  // inputs a client sends each step (this one and two before)
@@ -142,6 +142,14 @@ struct MatchInfo {
 inline constexpr std::size_t kMaxShotsPerUpdate = 64;
 inline constexpr std::size_t kMaxEventsPerUpdate = 32;
 
+struct Bolt {
+  std::uint8_t shooter = 0;
+  std::uint16_t id = 0;
+  std::array<float, 3> pos{};
+  friend bool operator==(const Bolt&, const Bolt&) = default;
+};
+inline constexpr unsigned kMaxBolts = kMaxPlayers * ((kPlasmaLife + kPlasmaCooldownSteps - 1) / kPlasmaCooldownSteps);
+
 struct UpdateMsg {
   std::uint32_t seq = 0;            // 1, 2, ... for this client
   std::uint32_t baseline_seq = 0;   // what `others` is coded against; 0: none
@@ -153,6 +161,9 @@ struct UpdateMsg {
   std::uint8_t respawn_in = 0;      // steps until back, while down
   net::Snapshot others;             // decoded: the full snapshot
   std::vector<ShotEvent> shots;
+  std::uint8_t equipment = slot_bit(Slot::Rifle);
+  bool pickup = false;
+  std::vector<Bolt> bolts;
   std::uint16_t first_event_id = 0; // the id of events[0]; the rest follow in order
   std::vector<GameEvent> events;
   std::optional<MatchInfo> match;   // only when something changed since the client's confirmed update

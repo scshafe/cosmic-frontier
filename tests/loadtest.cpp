@@ -235,10 +235,9 @@ int main(int argc, char** argv) {
   const double shots_min = static_cast<double>(s1.shots - s0.shots) * minute;
   const double hits_min = static_cast<double>(s1.hits - s0.hits) * minute;
   const double kills_min = static_cast<double>(s1.kills - s0.kills) * minute;
-  const double rewind_ms =
-      s1.shots > s0.shots ? static_cast<double>(s1.rewound_steps - s0.rewound_steps) /
-                                static_cast<double>(s1.shots - s0.shots) * 1000.0 / kStepsPerSecond
-                          : 0.0;
+  const auto rifle = s1.shots - s0.shots - (s1.plasma_shots - s0.plasma_shots);
+  const double rewind_ms = rifle ? static_cast<double>(s1.rewound_steps - s0.rewound_steps) /
+                                      static_cast<double>(rifle) * 1000.0 / kStepsPerSecond : 0.0;
   const double missing = static_cast<double>(s1.inputs_missing - s0.inputs_missing);
 
   if (std::getenv("CF_DEBUG"))

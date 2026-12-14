@@ -27,6 +27,9 @@ box   -600  200    600    100  400   100    0 0 0   c8c0b0
 box    600  200   -600    100  400   100    0 0 0   c8c0b0
 box   -600  200   -600    100  400   100    0 0 0   c8c0b0
 
+# On the raised floor, accessible by ramp or boost.
+plasma 1200 150 -1200
+
 # spawn points, each facing the middle of the room
 spawn -1500 5 -1500  -135
 spawn     0 5 -1700   180

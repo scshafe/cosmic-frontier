@@ -114,6 +114,14 @@ std::variant<Level, LevelError> parse_level(std::string_view text) {
       if (!a) return err("spawn yaw must be whole degrees from -360 to 360");
       s.yaw = static_cast<std::int16_t>(*a);
       level.spawns.push_back(s);
+    } else if (t[0] == "plasma") {
+      if (level.plasma || t.size() != 4) return err("expected one plasma position with 3 values");
+      auto& point = level.plasma.emplace();
+      for (int i = 0; i < 3; ++i) {
+        auto c = integer(t[i + 1], -kMaxCoordCm, kMaxCoordCm);
+        if (!c) return err("plasma position must be integers within 100000 cm");
+        point[i] = *c;
+      }
     } else {
       return err("unknown entry `" + std::string(t[0]) + "`");
     }
@@ -143,6 +151,8 @@ std::uint64_t level_hash(const Level& level) {
     for (int i = 0; i < 3; ++i) mix(s.pos[i]);
     mix(s.yaw);
   }
+  if (level.plasma)
+    for (auto c : *level.plasma) mix(c);
   return h;
 }
 

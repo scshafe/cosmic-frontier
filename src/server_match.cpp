@@ -49,6 +49,8 @@ ServerMatch::ServerMatch(const Level& level, const ServerMatchConfig& config)
   health_.assign(config.seats, 0);
   respawn_step_.assign(config.seats, 0);
   next_fire_.assign(config.seats, 0);
+  equipment_.assign(config.seats, slot_bit(Slot::Rifle));
+  selected_.assign(config.seats, Slot::Rifle);
   occupant_.assign(config.seats, Occupant::Empty);
   brains_.resize(config.seats);
   rows_.assign(config.seats, SeatScore{});
@@ -86,6 +88,8 @@ void ServerMatch::place_at_spawn(std::size_t seat) {
   constexpr float kFree = 3 * kPlayerRadius;
   if (nearest >= kFree * kFree) world_.spawn_at(seat, spawn);
   health_[seat] = kMaxHealth;
+  equipment_[seat] = slot_bit(Slot::Rifle);
+  selected_[seat] = Slot::Rifle;
 }
 
 ServerMatch::~ServerMatch() = default;
@@ -124,11 +128,13 @@ void ServerMatch::seat_player(std::size_t seat) {
 }
 
 void ServerMatch::free_seat(std::size_t seat) {
+  std::erase_if(flights_, [seat](const Flight& f) { return f.bolt.shooter == seat; });
   const bool keep_row = config_.single_match && occupant_[seat] == Occupant::Human;  // the seat is held
   occupant_[seat] = Occupant::Empty;
   brains_[seat].reset();
   world_.set_active(seat, false);
   health_[seat] = 0;
+  equipment_[seat] = slot_bit(Slot::Rifle);
   if (keep_row) return;
   rows_[seat] = SeatScore{};
   bump_row(seat);
@@ -184,6 +190,8 @@ void ServerMatch::begin_match(std::uint32_t next) {
 
 // The end screen: everyone out of the world until the next match.
 void ServerMatch::end_match(std::uint32_t next) {
+  flights_.clear();
+  pickup_wait_ = 0;
   ++stats_.matches_ended;
   phase_ = MatchPhase::Ended;
   phase_end_ = next + config_.end_steps;
@@ -192,6 +200,7 @@ void ServerMatch::end_match(std::uint32_t next) {
     if (occupant_[s] == Occupant::Empty) continue;
     world_.set_active(s, false);
     health_[s] = 0;
+    equipment_[s] = slot_bit(Slot::Rifle);
     respawn_step_[s] = phase_end_;
   }
 }
@@ -404,12 +413,14 @@ void ServerMatch::step() {
       for (std::size_t o = 0; o < config_.seats; ++o)
         if (o != s && world_.player(o).active) seen.push_back({o, world_.player(o)});
       last_input_[s] = brains_[s]->think(world_.player(s), seen, &world_);
+      if (equipment_[s] & slot_bit(Slot::Plasma)) last_input_[s].selected = Slot::Plasma;
       last_input_[s].view_delay = 0;
     }
     inputs[s] = last_input_[s];
   }
   if (phase_ != MatchPhase::Ended) fire(inputs, now);
   world_.step(inputs);
+  if (phase_ != MatchPhase::Ended) collect();
   respawns(now + 1);
   manage_bots();
   update_phase(now + 1);
@@ -428,6 +439,31 @@ void ServerMatch::record_history(std::uint32_t step) {
   }
 }
 
+void ServerMatch::collect() {
+  if (!level_.plasma) return;
+  if (pickup_wait_ > 0 && --pickup_wait_ > 0) return;
+  const auto& point = *level_.plasma;
+  float nearest = 1.0f;  // within a metre of the pad; seat order breaks ties
+  std::size_t winner = config_.seats;
+  for (std::size_t s = 0; s < config_.seats; ++s) {
+    const auto& p = world_.player(s);
+    if (!p.active || (equipment_[s] & slot_bit(Slot::Plasma))) continue;
+    float d = 0;
+    for (int i = 0; i < 3; ++i) {
+      const float x = p.pos[i] - point[i] * 0.01f;
+      d += x * x;
+    }
+    if (d < nearest) {
+      nearest = d;
+      winner = s;
+    }
+  }
+  if (winner != config_.seats) {
+    equipment_[winner] |= slot_bit(Slot::Plasma);
+    pickup_wait_ = kPickupReturn;
+  }
+}
+
 void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
   struct Hit {
     std::size_t shooter, victim;
@@ -441,11 +477,18 @@ void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
   };
   for (std::size_t s = 0; s < config_.seats; ++s) {
     const Input& in = inputs[s];
+    selected_[s] = equipment_[s] & slot_bit(in.selected) ? in.selected : Slot::Rifle;
     if (!world_.player(s).active || !in.held(kFire) || static_cast<std::int32_t>(now - next_fire_[s]) < 0) continue;
-    next_fire_[s] = now + kRifleCooldownSteps;
     ++stats_.shots;
     const auto origin = eye_position(world_.player(s));
     const auto dir = aim_direction(in.yaw, in.pitch);
+    if (selected_[s] == Slot::Plasma) {
+      next_fire_[s] = now + kPlasmaCooldownSteps;
+      ++stats_.plasma_shots;
+      flights_.push_back({{static_cast<std::uint8_t>(s), next_bolt_++, origin}, dir});
+      continue;
+    }
+    next_fire_[s] = now + kRifleCooldownSteps;
     float best = world_.level_ray(origin.data(), dir.data(), kRifleRange);
 
     // Where the shooter saw the others: the state after step `view`, between
@@ -488,6 +531,25 @@ void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
       if (c->seat != s && c->shots.size() < kMaxShotsPerUpdate) c->shots.push_back(shot);
     if (victim) hits.push_back({s, *victim, head ? kRifleHeadDamage : kRifleDamage, head});
   }
+  // Sweep each bolt over this step against current positions, without rifle rewind.
+  std::erase_if(flights_, [&](Flight& f) {
+    auto& pos = f.bolt.pos;
+    const auto& dir = f.direction;
+    float best = world_.level_ray(pos.data(), dir.data(), kPlasmaTravel);
+    std::optional<std::size_t> victim;
+    for (std::size_t v = 0; v < config_.seats; ++v) {
+      const auto& p = world_.player(v);
+      if (!p.active || v == f.bolt.shooter) continue;
+      if (auto hit = ray_capsule(pos, dir, best, {p.pos[0], p.pos[1], p.pos[2]})) {
+        best = hit->distance;
+        victim = v;
+      }
+    }
+    if (victim) hits.push_back({f.bolt.shooter, *victim, kPlasmaDamage, false});
+    if (victim || best < kPlasmaTravel || --f.remaining == 0) return true;
+    for (int i = 0; i < 3; ++i) pos[i] += dir[i] * kPlasmaTravel;
+    return false;
+  });
   // Damage after every shot of the step is judged.
   for (const Hit& h : hits) {
     if (health_[h.victim] <= 0) continue;  // already down this step
@@ -501,6 +563,7 @@ void ServerMatch::fire(const std::vector<Input>& inputs, std::uint32_t now) {
     if (health_[h.victim] == 0) {
       ++stats_.kills;
       world_.set_active(h.victim, false);
+      equipment_[h.victim] = slot_bit(Slot::Rifle);
       respawn_step_[h.victim] = now + 1 + kRespawnSteps;
       broadcast({EventType::Kill, static_cast<std::uint8_t>(h.shooter), static_cast<std::uint8_t>(h.victim), 0, h.head});
       if (phase_ == MatchPhase::Playing) {
@@ -544,7 +607,11 @@ void ServerMatch::send_updates() {
   // Everyone's entity once; each client's list leaves out its own seat.
   std::vector<net::Entity> all;
   for (std::size_t s = 0; s < config_.seats; ++s)
-    if (world_.player(s).active) all.push_back(player_entity(s, world_.player(s)));
+    if (world_.player(s).active) {
+      auto p = world_.player(s);
+      p.selected = selected_[s];
+      all.push_back(player_entity(s, p));
+    }
   const auto next = static_cast<std::uint32_t>(world_.steps());
   for (auto& c : clients_) {
     UpdateMsg m;
@@ -553,6 +620,9 @@ void ServerMatch::send_updates() {
     const auto lead = c->any_input ? static_cast<std::int32_t>(c->newest_input_step - next) : -128;
     m.input_lead = static_cast<std::int8_t>(std::clamp(lead, -128, 127));
     const std::size_t seat = c->seat;
+    m.equipment = equipment_[seat];
+    m.pickup = level_.plasma && !pickup_wait_ && phase_ != MatchPhase::Ended;
+    for (const Flight& f : flights_) m.bolts.push_back(f.bolt);
     m.health = static_cast<std::uint8_t>(health_[seat]);
     m.has_own = health_[seat] > 0;
     if (m.has_own) m.own = own_state(world_.player(seat));

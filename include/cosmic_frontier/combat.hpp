@@ -18,6 +18,13 @@ namespace cosmic_frontier {
 
 inline constexpr int kMaxHealth = 100;
 
+// Trial settings for the Box Room.
+inline constexpr int kPlasmaDamage = 60;
+inline constexpr std::uint32_t kPlasmaCooldownSteps = 36;
+inline constexpr float kPlasmaTravel = 24.0f * kStepSeconds;
+inline constexpr unsigned kPlasmaLife = 2 * kStepsPerSecond;
+inline constexpr unsigned kPickupReturn = 15 * kStepsPerSecond;
+
 // The rifle: instant hit, 6 shots a second while the button is held, five
 // body hits or three head hits to take a player down.
 inline constexpr int kRifleDamage = 20;

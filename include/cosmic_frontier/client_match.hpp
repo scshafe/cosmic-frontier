@@ -102,6 +102,9 @@ class ClientMatch {
 
   // Health from the newest update, and while down, steps until back.
   int health() const { return health_; }
+  bool owns(Slot slot) const { return slot < Slot::Count && (equipment_ & slot_bit(slot)); }
+  bool pickup() const { return pickup_; }
+  std::vector<Bolt> bolts() const;
   bool down() const { return down_; }
   int respawn_in() const { return respawn_in_; }
 
@@ -136,6 +139,7 @@ class ClientMatch {
     std::uint32_t seq = 0;
     std::uint32_t last_step = 0;
     net::Snapshot others;
+    std::vector<Bolt> bolts;
   };
 
   void welcome(std::span<const std::uint8_t> data);
@@ -168,6 +172,8 @@ class ClientMatch {
 
   PlayerState prev_own_;
   int health_ = kMaxHealth;
+  std::uint8_t equipment_ = slot_bit(Slot::Rifle);
+  bool pickup_ = false;
   bool down_ = false;
   bool respawned_ = false;  // the next own state is the respawn, not a misprediction
   int respawn_in_ = 0;

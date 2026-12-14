@@ -1,6 +1,7 @@
 #include "cosmic_frontier/protocol.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 #include "cosmic_frontier/net/bits.hpp"
@@ -19,6 +20,8 @@ static_assert(kBoostFuelSteps < (1 << kFuelBits));
 constexpr int kBaselineBits = 6;  // baseline_seq = seq - (1..63)
 constexpr float kOthersPosScale = 64.0f;
 constexpr int kSeatBits = 6;      // kMaxPlayers = 64
+constexpr int kSlotBits = std::bit_width(static_cast<unsigned>(kSlotCount - 1));
+static_assert(kSlotCount <= 8);
 static_assert(kMaxPlayers == 1u << kSeatBits);
 
 std::int32_t clamp_bits(std::int32_t v, int bits) {
@@ -107,6 +110,7 @@ const net::Schema& player_schema() {
       {8, 4},                                       // pitch
       {1, 0},                                       // on ground
       {1, 0},                                       // boosting (the jet flame)
+      {kSlotBits, 0},                               // equipped slot
   }};
   return schema;
 }
@@ -121,6 +125,7 @@ net::Entity player_entity(std::size_t seat, const PlayerState& p) {
   e.values[4] = static_cast<std::uint32_t>(static_cast<std::uint16_t>(p.pitch) >> 8) & 0xff;
   e.values[5] = p.on_ground ? 1u : 0u;
   e.values[6] = p.boosting ? 1u : 0u;
+  e.values[7] = static_cast<unsigned>(p.selected);
   return e;
 }
 
@@ -131,6 +136,7 @@ PlayerState player_from_entity(const net::Entity& e) {
   p.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(e.values[4] << 8));
   p.on_ground = e.values[5] != 0;
   p.boosting = e.values[6] != 0;
+  p.selected = static_cast<Slot>(e.values[7]);
   return p;
 }
 
@@ -221,6 +227,7 @@ std::vector<std::uint8_t> encode(const InputsMsg& m) {
   w.write(static_cast<std::uint32_t>(m.inputs.size()), 4);
   for (const Input& in : m.inputs) {
     w.write(in.buttons, 8);
+    w.write(static_cast<unsigned>(in.selected), kSlotBits);
     w.write(in.yaw, 16);
     w.write(static_cast<std::uint16_t>(in.pitch), 16);
     if (in.held(kFire)) w.write(in.view_delay, 8);
@@ -239,6 +246,8 @@ std::optional<InputsMsg> decode_inputs(std::span<const std::uint8_t> msg) {
   for (std::uint32_t i = 0; i < n; ++i) {
     Input in;
     in.buttons = static_cast<std::uint8_t>(r.read(8));
+    in.selected = static_cast<Slot>(r.read(kSlotBits));
+    if (in.selected >= Slot::Count) return std::nullopt;
     in.yaw = static_cast<std::uint16_t>(r.read(16));
     in.pitch = static_cast<std::int16_t>(static_cast<std::uint16_t>(r.read(16)));
     if (in.pitch < -kPitchLimit || in.pitch > kPitchLimit) return std::nullopt;
@@ -266,6 +275,19 @@ std::vector<std::uint8_t> encode(const UpdateMsg& m, const net::Snapshot* baseli
   w.write(m.health, 7);
   if (m.health == 0) w.write(m.respawn_in, 8);
   net::encode_delta(player_schema(), baseline, m.others, w);
+  w.write(m.equipment >> 1, kSlotCount - 1);  // everyone has the rifle
+  w.write_bool(m.pickup);
+  w.write_bool(!m.bolts.empty());
+  if (!m.bolts.empty()) {
+    w.write_varint(static_cast<unsigned>(m.bolts.size()));
+    for (const auto& b : m.bolts) {
+      w.write(b.shooter, kSeatBits);
+      w.write(b.id, 16);
+      for (float v : b.pos)
+        w.write(net::to_bits(clamp_bits(static_cast<std::int32_t>(std::lround(v * kOthersPosScale)), kPosBits), kPosBits),
+                kPosBits);
+    }
+  }
   w.write_bool(!m.shots.empty());
   if (!m.shots.empty()) {
     w.write_varint(static_cast<std::uint32_t>(m.shots.size()));
@@ -334,8 +356,21 @@ std::optional<UpdateMsg> decode_update(std::span<const std::uint8_t> msg, const 
   auto others = net::decode_delta(player_schema(), baseline, r);
   if (!others || !r.ok()) return std::nullopt;
   for (const auto& e : *others)
-    if (e.id == 0 || e.id > kMaxPlayers) return std::nullopt;
+    if (e.id == 0 || e.id > kMaxPlayers || e.values[7] >= kSlotCount) return std::nullopt;
   m.others = std::move(*others);
+  m.equipment |= r.read(kSlotCount - 1) << 1;
+  m.pickup = r.read_bool();
+  if (r.read_bool()) {
+    const auto n = r.read_varint();
+    if (!r.ok() || !n || n > kMaxBolts) return std::nullopt;
+    for (unsigned i = 0; i < n; ++i) {
+      Bolt b;
+      b.shooter = static_cast<std::uint8_t>(r.read(kSeatBits));
+      b.id = static_cast<std::uint16_t>(r.read(16));
+      for (float& v : b.pos) v = static_cast<float>(net::from_bits(r.read(kPosBits), kPosBits)) / kOthersPosScale;
+      m.bolts.push_back(b);
+    }
+  }
   if (r.read_bool()) {
     const std::uint32_t n = r.read_varint();
     if (!r.ok() || n == 0 || n > kMaxShotsPerUpdate) return std::nullopt;

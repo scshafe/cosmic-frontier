@@ -102,7 +102,7 @@ int main() {
     CHECK(!a.lost());
     RenderFrame f = a.frame(1600, 900);
     CHECK(f.capsules.size() == 1);                       // b, not a itself
-    CHECK(f.boxes.size() == box.boxes.size() + 3 + 2);   // the level, b's visor, rifle and jetpack, a's own rifle (two boxes)
+    CHECK(f.boxes.size() == box.boxes.size() + 3 + 2 + 4);  // also the floating pickup
     const PlayerState& own = a.match().own();
     CHECK(near(f.eye[1], own.pos[1] + kEyeHeight, 0.01f));
 
@@ -266,6 +266,49 @@ spawn 0 0 -1200 180
     CHECK(!a.match().down() && !b.match().down());
     CHECK(a.hud().corner.rfind("You 0 of 2, tied for the lead", 0) == 0);
     CHECK(a.hud().board.empty() && a.hud().centre.empty());
+  }
+  {  // Actual client inputs, HUD and flight through the simulated link.
+    const auto arena = must_parse("format 1\nname Pad\nspawn 0 0 0 0\nplasma 0 0 -300\n"
+                                  "box 0 -50 0 4000 100 4000 0 0 0 808080\n");
+    nt::SimNetwork net(13);
+    nt::LinkConditions cond;
+    cond.delay = 15'000;
+    cond.drop = 0.02;
+    net.set_default_conditions(cond);
+    auto addr = nt::Address::loopback_v4(7777);
+    auto link = net.make_link(addr);
+    auto peer = net.make_link(nt::Address::loopback_v4(5000));
+    ServerHost server(*link, arena, ServerMatchConfig{});
+    GameClient a(arena, *peer, addr, Token{});
+    Micros now = 0;
+    auto run = [&](int frames, const InputFrame& in) {
+      for (int i = 0; i < frames; ++i) {
+        net.advance(4000);
+        server.update(now);
+        a.update(now, in);
+        now += 4000;
+      }
+    };
+    run(250, {});
+    CHECK(a.match().pickup());
+    InputFrame walk;
+    walk.held[kKeyForward] = true;
+    run(175, walk);
+    CHECK(!a.match().pickup() && a.hud().corner.find("[1 Rifle]") != std::string::npos);
+    InputFrame select;
+    select.select = Slot::Plasma;
+    run(1, select);
+    InputFrame fire;
+    fire.fire = true;
+    run(75, fire);
+    CHECK(a.hud().corner.find("[2 Plasma]") != std::string::npos);
+    CHECK(server.match().stats().plasma_shots == 1);
+    auto bolts = a.match().bolts();
+    CHECK(bolts.size() == 1 && bolts.front().pos[2] < -5);
+    select.select = Slot::Rifle;
+    run(1, select);
+    run(550, {});
+    CHECK(a.match().bolts().empty() && a.hud().corner.find("[1 Rifle]") != std::string::npos);
   }
   {  // The standings: most take-downs, then fewest times down; winners level.
     std::vector<SeatScore> rows(5);

@@ -137,7 +137,9 @@ void ClientMatch::update(std::span<const std::uint8_t> data) {
     last_lead_ = m->input_lead;
     have_lead_ = true;
   }
-  received_.push_back({m->seq, m->last_step, m->others});
+  equipment_ = m->equipment;
+  pickup_ = m->pickup;
+  received_.push_back({m->seq, m->last_step, m->others, std::move(m->bolts)});
   while (received_.size() > kReceivedKept) received_.pop_front();
   if (!render_started_) {
     render_step_ = newest_step_ - config_.interp_delay_steps;
@@ -274,6 +276,29 @@ std::vector<std::vector<std::uint8_t>> ClientMatch::advance(Micros now, const Sa
     else render_step_ += err * 0.05;
   }
   return out;
+}
+
+std::vector<Bolt> ClientMatch::bolts() const {
+  if (received_.empty() || phase_ == MatchPhase::Ended) return {};
+  const Received* a = &received_.front();
+  for (const auto& b : received_) {
+    if (b.last_step <= render_step_) {
+      a = &b;
+      continue;
+    }
+    if (a == &b) break;
+    auto out = a->bolts;
+    const double t = (render_step_ - a->last_step) / (b.last_step - a->last_step);
+    for (auto& bolt : out)
+      for (const auto& next : b.bolts)
+        if (next.id == bolt.id) {
+          for (int i = 0; i < 3; ++i)
+            bolt.pos[i] += static_cast<float>(t * (next.pos[i] - bolt.pos[i]));
+          break;
+        }
+    return out;
+  }
+  return a->bolts;
 }
 
 std::optional<PlayerState> ClientMatch::other(std::size_t seat) const {

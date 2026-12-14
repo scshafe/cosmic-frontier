@@ -319,5 +319,63 @@ spawn 0 0 -1200 180
     CHECK(d.updates(2).back().events.size() == 1);  // the victim has not acknowledged anything
     CHECK(d.skipped() == 0);
   }
+  for (bool wall : {false, true}) {
+    auto level = wall ? must_parse(kWalled) : duel_level;
+    level.plasma = {{0, 0, 0}};
+    Duel d(level);
+    d.step({}, {});
+    d.step({}, {});
+    CHECK(d.updates(1).back().equipment & slot_bit(Slot::Plasma));
+    CHECK(!(d.updates(2).back().equipment & slot_bit(Slot::Plasma)));
+    CHECK(!d.updates(2).back().pickup);
+    Input shot = aim_at(d.player(0), chest_of(d.player(1)));
+    shot.selected = Slot::Plasma;
+    shot.view_delay = 255;
+    Input request;
+    request.selected = Slot::Plasma;
+    for (int i = 0; i < 10; ++i) d.step(shot, request);
+    CHECK(d.server().health(1) == kMaxHealth);
+    CHECK(d.updates(2).back().bolts.size() == 1);
+    CHECK(player_from_entity(d.updates(1).back().others.front()).selected == Slot::Rifle);
+    CHECK(player_from_entity(d.updates(2).back().others.front()).selected == Slot::Plasma);
+    for (int i = 0; i < 24; ++i) d.step(Input{kFire}, {});
+    CHECK(d.server().stats().shots == 1);  // switching cannot skip the cooldown
+    CHECK(d.updates(1).back().bolts.empty());
+    CHECK(d.server().health(1) == kMaxHealth - (wall ? 0 : kPlasmaDamage));
+    for (int i = 0; i < 36; ++i) d.step(shot, {});
+    CHECK(d.server().stats().plasma_shots == 2);
+    CHECK(d.server().score(0).kills == (wall ? 0 : 1));
+    while (d.steps() < kPickupReturn) d.step({}, {});
+    CHECK(!d.updates(1).back().pickup);
+    d.step({}, {});
+    d.step({}, {});
+    CHECK(d.updates(1).back().pickup);
+  }
+  {
+    auto level = duel_level;
+    level.plasma = {{0, 0, 0}};
+    Duel d(level);
+    d.step({}, {});
+    Input shot = aim_at(d.player(0), chest_of(d.player(1)));
+    shot.selected = Slot::Plasma;
+    d.step(shot, {});
+    CHECK(!d.updates(2).back().bolts.empty());
+    d.server().on_disconnect(1);
+    Hello join;
+    join.token = test_token();
+    d.server().on_message(1, true, encode(join));
+    for (int i = 0; i < 40; ++i) d.step({}, {});
+    CHECK(d.server().health(1) == kMaxHealth);
+    CHECK(!(d.updates(1).back().equipment & slot_bit(Slot::Plasma)));
+  }
+  {
+    auto level = duel_level;
+    level.plasma = {{0, 0, 0}};
+    Duel d(level);
+    for (int i = 0; i < 50; ++i) d.step({}, aim_at(d.player(1), chest_of(d.player(0))));
+    CHECK(!d.player(0).active);
+    for (unsigned i = 0; i < kRespawnSteps; ++i) d.step({}, {});
+    CHECK(d.player(0).active && !(d.updates(1).back().equipment & slot_bit(Slot::Plasma)));
+  }
   return finish("combat");
 }

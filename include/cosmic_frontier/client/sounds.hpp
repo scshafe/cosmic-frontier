@@ -20,8 +20,9 @@ enum class Sound : std::uint8_t {
   Back,      // you are back in the match
   Won,       // the match is over and you won (or shared the win)
   Over,      // the match is over and someone else won
+  Plasma,
 };
-inline constexpr int kSoundCount = 9;
+inline constexpr int kSoundCount = 10;
 inline constexpr int kSampleRate = 48000;
 
 // The samples of one sound; peak at most 0.8.
