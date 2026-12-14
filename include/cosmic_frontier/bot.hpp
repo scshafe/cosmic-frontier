@@ -43,7 +43,9 @@ class WanderBot {
   // As a player of that client: its screen and its world.
   Input think(const PlayerState& self, const ClientMatch& match) {
     const auto seen = seen_players(match);
-    return think(self, seen, match.world());
+    Input in = think(self, seen, match.world());
+    if (match.owns(Slot::Plasma)) in.selected = Slot::Plasma;
+    return in;
   }
 
   std::optional<std::size_t> aiming_at() const { return engaged_; }

@@ -37,6 +37,7 @@ int main() {
     m.ack = 300;
     m.first_step = 0xfffffffe;  // wraps
     m.inputs = {Input{1, 2, 3}, Input{4, 65535, -16384}, Input{255, 0, 16384}};
+    m.inputs[1].selected = Slot::Plasma;
     auto b = encode(m);
     CHECK(b.size() <= 24);
     auto back = decode_inputs(b);
@@ -149,6 +150,20 @@ int main() {
     bad = m;
     bad.events[0].damage = 0;
     CHECK(!decode_update(encode(bad, nullptr), nullptr));
+  }
+  {
+    UpdateMsg m;
+    m.seq = 1;
+    m.equipment |= slot_bit(Slot::Plasma);
+    m.pickup = true;
+    m.bolts = {{63, 65535, {1.5f, -3.25f, 10}}};
+    auto bytes = encode(m, nullptr);
+    auto back = decode_update(bytes, nullptr);
+    CHECK(back && back->equipment == m.equipment && back->pickup && back->bolts == m.bolts);
+    bytes.pop_back();
+    CHECK(!decode_update(bytes, nullptr));
+    m.bolts.resize(kMaxBolts + 1);
+    CHECK(!decode_update(encode(m, nullptr), nullptr));
   }
   {  // tokens
     auto t = parse_token("00112233445566778899aabbccddeeFF");

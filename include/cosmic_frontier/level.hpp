@@ -10,13 +10,16 @@
 //   name Box Room
 //   box   <x> <y> <z>  <size x> <size y> <size z>  <yaw> <pitch> <roll>  <rrggbb> [ghost]
 //   spawn <x> <y> <z>  <yaw>
+//   plasma <x> <y> <z>   (optional, floor position in cm)
 //
 // A box's numbers are its centre and full size in centimetres, then its
 // rotation in degrees: yaw about the vertical axis (Y, up), then pitch about
 // X, then roll about Z. A `ghost` box is drawn but not solid. Spawn points
 // are the feet of a standing player; yaw as for boxes, 0 looks along -Z.
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -41,6 +44,7 @@ struct Level {
   std::string name;
   std::vector<LevelBox> boxes;
   std::vector<LevelSpawn> spawns;
+  std::optional<std::array<std::int32_t, 3>> plasma;
 };
 
 // Limits; a file outside them is refused.

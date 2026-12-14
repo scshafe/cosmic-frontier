@@ -63,6 +63,7 @@ struct PlayerState {
   bool boosting = false;                  // the boost pushed this step (others see the flame)
   std::uint8_t fuel = kBoostFuelSteps;    // boost left, in steps
   bool active = true;  // an inactive seat is not simulated, not solid, and not sent
+  Slot selected = Slot::Rifle;  // remote presentation only; not movement prediction
 };
 
 // The unit vector a yaw looks along, horizontally (x, z).

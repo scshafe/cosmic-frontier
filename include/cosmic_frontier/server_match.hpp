@@ -102,6 +102,7 @@ struct ServerMatchStats {
   std::uint64_t refused = 0;
   std::uint64_t dropped = 0;          // clients disconnected for bad messages
   std::uint64_t shots = 0;
+  std::uint64_t plasma_shots = 0;
   std::uint64_t hits = 0;
   std::uint64_t head_hits = 0;
   std::uint64_t kills = 0;
@@ -159,6 +160,7 @@ class ServerMatch {
   void bad(ConnId conn);
   void send_updates();
   void fire(const std::vector<Input>& inputs, std::uint32_t now);
+  void collect();
   void respawns(std::uint32_t next);
   void record_history(std::uint32_t step);
   void place_at_spawn(std::size_t seat);
@@ -195,7 +197,17 @@ class ServerMatch {
   std::vector<Input> last_input_;  // per seat
   std::vector<int> health_;                   // per seat
   std::vector<std::uint32_t> respawn_step_;   // per seat, while down
-  std::vector<std::uint32_t> next_fire_;      // per seat: the first step the rifle is ready
+  std::vector<std::uint32_t> next_fire_;      // shared cooldown across switches
+  struct Flight {
+    Bolt bolt;
+    std::array<float, 3> direction;
+    unsigned remaining = kPlasmaLife;
+  };
+  std::vector<Flight> flights_;
+  std::uint16_t next_bolt_ = 0;
+  unsigned pickup_wait_ = 0;
+  std::vector<std::uint8_t> equipment_;
+  std::vector<Slot> selected_;
   std::array<Past, 32> past_;
   std::vector<Occupant> occupant_;                 // per seat
   std::vector<std::unique_ptr<WanderBot>> brains_;  // per seat, for bots

@@ -121,13 +121,22 @@ void set_scene(RenderFrame& f) {
   f.light_dir = {-0.4f / l, -1.0f / l, -0.3f / l};
 }
 
-void add_player(RenderFrame& f, std::size_t seat, const float pos[3], std::uint16_t yaw_units, bool boosting) {
+void launcher(RenderFrame& f, const Mat4& pose) {
+  f.boxes.push_back({pose * scaling(0.13f, 0.14f, 0.55f), rgb(0x42345a)});
+  for (float z : {-0.22f, -0.12f, -0.02f})
+    f.boxes.push_back({pose * translation(0, 0, z) * scaling(0.15f, 0.16f, 0.035f), rgb(0x50ffde), 1});
+}
+
+void add_player(RenderFrame& f, std::size_t seat, const float pos[3], std::uint16_t yaw_units, bool boosting,
+                Slot selected = Slot::Rifle) {
   const Mat4 body = translation(pos[0], pos[1], pos[2]) * rotation_y(yaw_radians(yaw_units));
   f.capsules.push_back({body, rgb(kSeatColours[seat % 8])});
   // A dark visor on the front of the head, so others can see where you face,
   // a rifle held at the right hip, and the jetpack on the back.
   f.boxes.push_back({body * translation(0, 1.52f, -0.30f) * scaling(0.48f, 0.16f, 0.22f), rgb(0x10161e)});
-  f.boxes.push_back({body * translation(0.30f, 1.15f, -0.45f) * scaling(0.08f, 0.10f, 0.70f), rgb(0x2a2f36)});
+  const auto held = body * translation(0.30f, 1.15f, -0.45f);
+  if (selected == Slot::Plasma) launcher(f, held);
+  else f.boxes.push_back({held * scaling(0.08f, 0.10f, 0.70f), rgb(0x2a2f36)});
   f.boxes.push_back({body * translation(0, 1.10f, 0.42f) * scaling(0.40f, 0.48f, 0.16f), rgb(0x3a4048)});
   if (boosting) {  // its flame, below the pack
     Instance flame{body * translation(0, 0.62f, 0.44f) * scaling(0.16f, 0.48f, 0.10f), rgb(0xffa040), 1.0f};
@@ -318,11 +327,18 @@ Input GameClient::sample(const PlayerState& self) {
   if (fire_) in.buttons |= kFire;
   in.yaw = yaw_units_of(yaw_);
   in.pitch = pitch_units_of(pitch_);
-  // Show this step's shot at once, by the server's rule for the rifle.
+  if (!host_.match().owns(selected_)) selected_ = Slot::Rifle;
+  in.selected = selected_;
   const std::uint32_t step = host_.match().next_step();
   if (fire_ && !host_.match().down() && static_cast<std::int32_t>(step - next_own_fire_) >= 0) {
-    next_own_fire_ = step + kRifleCooldownSteps;
-    own_shot(self, in);
+    if (selected_ == Slot::Plasma) {
+      next_own_fire_ = step + kPlasmaCooldownSteps;
+      muzzle_at_ = now_;
+      cue(Sound::Plasma);
+    } else {
+      next_own_fire_ = step + kRifleCooldownSteps;
+      own_shot(self, in);
+    }
   }
   return in;
 }
@@ -361,6 +377,13 @@ void GameClient::cue(Sound s, const std::array<float, 3>* from, float volume) {
 void GameClient::take_news() {
   ClientMatch& m = host_.match();
   const std::size_t me = m.seat();
+  if (!m.owns(selected_)) selected_ = Slot::Rifle;
+  auto bolts = m.bolts();
+  for (const Bolt& b : bolts)
+    if (b.shooter != me && std::none_of(visible_bolts_.begin(), visible_bolts_.end(),
+                                        [&](const Bolt& old) { return old.id == b.id; }))
+      cue(Sound::Plasma, &b.pos);
+  visible_bolts_ = std::move(bolts);
   for (const ShotEvent& s : m.take_shots()) {
     auto o = m.other(s.shooter);
     if (!o) continue;
@@ -423,6 +446,7 @@ void GameClient::update(Micros now, const InputFrame& input) {
   show_board_ = input.scoreboard;
   fire_ = input.fire;
   auto& m = host_.match();
+  if (input.select && m.owns(*input.select)) selected_ = *input.select;
   if (m.state() == ClientMatch::State::Playing && !aim_set_) {
     yaw_ = yaw_radians(m.own().yaw);  // start facing where the spawn point faces
     aim_set_ = true;
@@ -465,7 +489,14 @@ RenderFrame GameClient::frame(float width, float height) const {
   const bool playing = m.state() == ClientMatch::State::Playing;
   if (playing)
     for (std::size_t s = 0; s < m.seats(); ++s)
-      if (auto o = m.other(s)) add_player(f, s, o->pos, o->yaw, o->boosting);
+      if (auto o = m.other(s)) add_player(f, s, o->pos, o->yaw, o->boosting, o->selected);
+  if (m.pickup() && level_.plasma) {
+    const auto& p = *level_.plasma;
+    launcher(f, translation(p[0] * 0.01f, p[1] * 0.01f + 0.85f, p[2] * 0.01f) *
+                    rotation_y(static_cast<float>(now_ % 4'000'000) * (kPi / 2'000'000)) * scaling(2, 2, 2));
+  }
+  for (const auto& b : visible_bolts_)
+    f.boxes.push_back({translation(b.pos[0], b.pos[1], b.pos[2]) * scaling(0.22f, 0.22f, 0.22f), rgb(0x50ffde), 1});
   f.eye = eye();
   const float aspect = width / std::max(1.0f, height);
   constexpr float kDeg = kPi / 180.0f;
@@ -478,7 +509,12 @@ RenderFrame GameClient::frame(float width, float height) const {
   }
   Overlay o(f.overlay, width, height);
   if (playing && !m.down()) {
-    add_view_rifle(f, camera(), fade(now_ - muzzle_at_, kMuzzleLife) > 0);
+    const bool flash = fade(now_ - muzzle_at_, kMuzzleLife) > 0;
+    if (selected_ == Slot::Plasma) {
+      launcher(f, camera() * translation(0.19f, -0.18f, -0.54f));
+      if (flash)
+        f.boxes.push_back({camera() * translation(0.19f, -0.18f, -0.85f) * scaling(0.2f, 0.2f, 0.2f), rgb(0xaaffee), 1});
+    } else add_view_rifle(f, camera(), flash);
     crosshair(o, 0.85f);
     const float ma = fade(now_ - marker_at_, kMarkerLife);
     if (ma > 0) hit_marker(o, ma, marker_head_);
@@ -540,6 +576,8 @@ Hud GameClient::hud() const {
     if (m.phase_end() != 0) h.corner += "  |  " + clock_text(left);
   }
 
+  if (!ended && !m.down() && m.owns(Slot::Plasma))
+    h.corner += selected_ == Slot::Plasma ? "\n1 Rifle   [2 Plasma]" : "\n[1 Rifle]   2 Plasma";
   if (ended) {
     const auto w = winners(rows);
     std::string head;

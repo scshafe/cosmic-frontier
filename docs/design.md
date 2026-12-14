@@ -106,6 +106,9 @@ else as the heart of it.
 
 **Answered by the owner, 2026-12-12: A first, then B.**
 
+**Owner clarification, 2026-12-13:** at least two equipment slots, with
+switching. Picking up plasma keeps the rifle. Two is a minimum, not a cap.
+
 - **A.** Everyone has the same weapon; skill decides.
 - **B.** Weapons are pickups placed in the level; you start with a basic one.
 - **C.** Choose a loadout when you spawn.
@@ -711,6 +714,21 @@ How they are measured:
      6707 against 6583 at 64); nothing more upwards (the boost is a button
      bit that was already sent).
    - *Not yet:* the server's bots do not boost, and the boost has no sound.
+   **Pickup plasma launcher** (decision 4):
+   - *Trial rules:* walk over the launcher on the raised floor to add it
+     without switching. It returns after 15 seconds. Unlimited direct hits
+     only, no splash or head bonus. You return with just the rifle after
+     going down. Bots switch to plasma when they collect it.
+   - *My trial controls and tuning:* 1 for rifle, 2 for plasma, brackets
+     around the selection. The closest eligible player within a metre gets
+     the pickup. A bolt travels at 24 m/s for up to two seconds, does 60
+     damage and leaves a 0.6 s wait even if you switch. The server tests its
+     path against walls and players each step. Only the rifle rewinds.
+   - *Protocol 7:* clients repeat their requested slot with each input. The
+     server checks ownership and sends the inventory, available pickup,
+     other players' selections and live bolts. The client shows a flash and
+     plays a sound immediately, then draws bolts between server updates.
+     Both the Mac and server need this version and the updated level.
 7. **Scale.** "Send only what is near" and less frequent updates for distant
    players, built when the 64-player numbers call for it; several matches per
    server process.

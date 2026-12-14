@@ -35,6 +35,7 @@ struct InputFrame {
   std::array<bool, kKeyCount> held{};
   bool fire = false;   // the fire button is held
   bool scoreboard = false;  // the scoreboard key (Tab) is held
+  std::optional<Slot> select;
 };
 
 struct Instance {
@@ -155,6 +156,8 @@ class GameClient {
   std::vector<Instance> level_boxes_;
   std::array<bool, kKeyCount> held_{};
   bool fire_ = false;
+  Slot selected_ = Slot::Rifle;
+  std::vector<Bolt> visible_bolts_;
   float yaw_ = 0, pitch_ = 0;
   bool aim_set_ = false;
   std::string server_text_;

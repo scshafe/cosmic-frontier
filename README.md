@@ -44,6 +44,9 @@ and after it the lobby comes back. Click in the game window to aim with the
 mouse, Esc to let go of it; WASD or the arrow keys move, Space jumps, Shift
 boosts (the jetpack: 1.5 s of fuel, the blue bar, refilling on the ground),
 the left mouse button fires, Tab shows the scoreboard, Cmd-Q quits.
+Walk over the glowing pickup on the raised floor to add plasma. Press **2**
+for plasma or **1** for the rifle. The brackets show which is selected.
+Plasma lasts until you go down; the pickup returns after 15 seconds.
 
 File > Connect to a Server Directly (Cmd-D) asks instead for a `cf_server`'s
 address (`host:7777`) and match token; setting `CF_SERVER` and
