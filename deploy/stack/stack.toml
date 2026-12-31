@@ -9,20 +9,21 @@ image = "cosmic-frontier"            # the image built from this repository's Do
 pin = "COSMIC_FRONTIER_IMAGE"        # the .env variable stack deploy writes (name:tag)
 pin_style = "ref"
 dockerfile = "Dockerfile"
-target = "server"                    # the Dockerfile's server stage (also its last, the default)
-containers = ["cosmic-frontier"]     # carries the image tag: the live-commit container
-health = "/healthz"                  # cf_server's game loop, through the tailnet name (serve.json)
+target = "stack"                     # the Dockerfile's last stage: the lobby and cf_gameserver
+containers = ["cosmic-frontier", "cosmic-frontier-lobby"]  # the first carries the image tag: the live-commit container
+health = "/api/status"               # the lobby's status, through the tailnet name (serve.json)
 ready_attempts = 20
-rollback_services = ["cosmic-frontier"]
+rollback_services = ["lobby", "cosmic-frontier"]
 
 [check]
-required_health_services = ["cosmic-frontier"]
+required_health_services = ["lobby", "cosmic-frontier"]  # the game server's: registered with the lobby
 
 [backup]
 tailscale = true                     # the node identity (always, with a sidecar)
-paths = []                           # no app data: the match lives in memory
+paths = []                           # no app data: rooms and matches live in memory
 
 [env]
-required = ["TS_AUTHKEY"]            # first start only, blanked after the join
-generated = ["CF_MATCH_TOKEN"]       # the match token players type; cf_server takes the generated form
+required = ["TS_AUTHKEY", "NPK_PUBLIC_UDP"]  # TS_AUTHKEY: first start only, blanked after the join;
+                                     # NPK_PUBLIC_UDP: cosmic-frontier.<tailnet>.ts.net:7777, told to players
+generated = ["NPK_CONTROL_SECRET"]   # shared by the lobby and the game server; players never see it
 owner = []

@@ -1,0 +1,11 @@
+{
+  "title": "Cosmic Frontier",
+  "tagline": "Fast first-person matches online, with friends and with bots.",
+  "description": "Cosmic Frontier is an online first-person shooter for the Mac. Pick a room, take a seat and say ready: the match starts when everyone has, with bots filling the seats you ask for. First to the score limit, or the best score when the clock runs out, wins. The server keeps the score; your Mac only sends what you press.",
+  "steps": [
+    "Open a room (choose the seats, any bots, the score and time limits) or pick one below.",
+    "Take a seat and say ready.",
+    "When every seat is ready, the match starts on the game server.",
+    "After the end screen, come back here for the next room."
+  ]
+}

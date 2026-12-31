@@ -74,6 +74,7 @@ because both sides work in steps.
 
 ## On the tailnet
 
-`deploy/stack/README.md`: the stack (a Tailscale sidecar and the server in its
-network namespace, UDP 7777 on the node `cosmic-frontier`), deployed by the
-runner lane on a merge to `main`.
+`deploy/stack/README.md`: the stack (a Tailscale sidecar, and netplay-kit's
+lobby and `cf_gameserver` in its network namespace, on the node
+`cosmic-frontier`: the lobby and home page on HTTPS, the game on UDP 7777),
+deployed by the runner lane on a merge to `main`.
